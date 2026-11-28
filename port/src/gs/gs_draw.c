@@ -252,6 +252,12 @@ static int menu_piece_moving(const Vtx *v, const Vtx *last, float x0, float x1, 
     return m->moved != 0 && gGsFrame - m->moved <= 1; /* (as soon as it stops it is cut: parked off the screen) */
 }
 
+/* When the game handed the list now being drawn over to the render thread (gs_core.c render_post; gpu_now's clock):
+   for the in-between picture's "is there time" with the thread (gs_draw.c frame end). */
+static volatile uint64_t sListHandedNs;
+void GsGpu_ListHandedOver(void) { sListHandedNs = SDL_GetTicksNS(); }
+extern int Gs_OnRenderThread(void);
+
 void GsGpu_ListStart(void) {
     sMenuFree = 0;
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
@@ -6171,7 +6177,19 @@ void GsGpu_FrameEnd(void) {
             if (limit < 0) {
                 limit = env_once("BT3_INTERP_BEHIND_US") != NULL ? atoi(env_once("BT3_INTERP_BEHIND_US")) : 3000;
             }
-            if (sInterpSteps > 1 && limit > 0 && Port_PaceBehindUs() > limit) {
+            int behind;
+            if (Gs_OnRenderThread()) {
+                /* (29 Nov 2026) With the render thread this list is drawn while the game is already on its next tick,
+                   so the game's clock always reads late here and every in-between picture was left out (0.3 a tick
+                   measured, against 0.8 without the thread: 40 pictures a second instead of 60). Here the question
+                   is whether the in-between picture and the real one both fit before the next list is due, a tick
+                   after this one was handed over. */
+                uint64_t now = gpu_now(), h = sListHandedNs, cost = sInterpBlendTook != 0 ? sInterpBlendTook : 6000000ull;
+                behind = h != 0 && now > h && (now - h) + 2 * cost > sInterpTickNs + (uint64_t)limit * 1000ull;
+            } else {
+                behind = Port_PaceBehindUs() > limit;
+            }
+            if (sInterpSteps > 1 && limit > 0 && behind) {
                 sInterpSteps = 1;
                 sInterpProfBehind++;
             }

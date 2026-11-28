@@ -1365,6 +1365,8 @@ void Gs_RenderIdle(void) {
 
 static void render_post(int job, uint32_t tadr, int tte) {
     if (job == 2) { /* (the thread is idle: its queue and the game's change places) */
+        extern void GsGpu_ListHandedOver(void); /* gs_draw.c: the in-between picture's timing */
+        GsGpu_ListHandedOver();
         sGifRun = sGifFill;
         sGifFill ^= 1;
         sGifQUsed[sGifFill] = 0;
