@@ -23,6 +23,12 @@
 #include "net_friends.h"
 #include "net_lobby.h"
 #include "net_update.h"
+#include "mods.h" // (the graphics presets switch the Modern look mod's rim light)
+
+/* The Normal graphics preset (video_tab): what holds 60 at 4x on the user's GTX 1650 / i5-9300H laptop */
+#define PRESET_NORMAL_SMOOTH 1  /* smooth models off */
+#define PRESET_NORMAL_RIM 0     /* rim light off (it draws each fighter's shading layer twice) */
+#define PRESET_NORMAL_TEXPACK 1 /* HD textures on */
 
 static int sMeter = -1; // the meter (frame rate, connection): -1 not read yet
 static bool meter_on(void);
@@ -1409,10 +1415,62 @@ extern "C" int GsDraw_AutoQuality(void);       // gs_draw.c: automatic quality (
 extern "C" int GsDraw_SmoothLevel(void);       // gs_draw.c: smooth models (28 Nov 2026)
 extern "C" void GsDraw_SmoothSet(int lv);
 extern "C" void GsDraw_AutoQualitySet(int on);
+/* (29 Nov 2026, the user: "the normal with 60 fps as a starting preset, and the very good graphics as a separate option
+   for when we want it") Graphics presets. Normal: 4x held at 60 pictures a second on a GTX 1650 / i5-9300H laptop
+   (measured with tools\fps_bench.ps1: what costs the processor time is the smooth models' extra triangles, the rim
+   light's second drawing of the fighters and the texture packs' look-ups; the graphics chip is idle either way).
+   Advanced: everything the PC adds (the look of 28 Nov), for a faster PC. Setting "gfx_preset": 0 custom (a value
+   changed by hand), 1 Normal, 2 Advanced. */
+static void mod_look_set(int on, int rim) {
+    Mods_Lock();
+    for (int i = 0; i < Mods_Count(); i++) {
+        ModsInfo *m = Mods_Info(i);
+        if (strcmp(m->folder, "modern_look") != 0) {
+            continue;
+        }
+        m->enabled = on;
+        for (int k = 0; k < m->settings; k++) {
+            if (strcmp(m->set[k].id, "rim") == 0) {
+                m->set[k].value = rim;
+            }
+        }
+    }
+    Mods_Unlock();
+    Mods_SettingChanged();
+}
+static void preset_apply(PortVideo &v, int p) {
+    const bool adv = p == 2;
+    v.scale = 4;
+    v.texPack = adv ? 1 : PRESET_NORMAL_TEXPACK;
+    GsDraw_AutoQualitySet(0);
+    gsInterp = 1; /* 60 pictures a second: the display's own rate (120 only costs time on a 60 Hz screen) */
+    Port_SettingSave("interp", 1);
+    Port_SettingSave("render_thread", 1); /* (from the next start) */
+    GsDraw_SmoothSet(adv ? 4 : PRESET_NORMAL_SMOOTH);
+    mod_look_set(1, adv ? 100 : PRESET_NORMAL_RIM);
+    Port_SettingSave("gfx_preset", p);
+    Port_SettingsWrite();
+}
+
 static void video_tab(PortVideo &v) {
     static const struct { const char *name; int milli; } aspects[] = {{"4:3 (original)", 1333}, {"16:10", 1600}, {"16:9", 1778}, {"21:9", 2389}, {"32:9", 3556}};
     char label[64];
     int best = 0, count = 0;
+
+    {
+        static const char *kPreset[] = {"Custom", "Normal: smooth 60 at 4x", "Advanced graphics (a faster PC)"};
+        int p = Port_Setting("gfx_preset", 0);
+        p = p < 0 || p > 2 ? 0 : p;
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::Combo("Graphics preset", &p, kPreset, 3) && p != 0) {
+            preset_apply(v, p);
+        }
+        ImGui::SetItemTooltip("Normal: 4x resolution held at 60 pictures a second on a laptop like a GTX 1650 with an\n"
+                              "i5 processor (smooth models off, a lighter rim light). Advanced: everything this PC version\n"
+                              "adds (smooth round models, the full rim light, all HD textures) for a faster PC; it can\n"
+                              "drop below 60 on a slower one. The second processor core takes effect after a restart.");
+        ImGui::Spacing();
+    }
 
     {
         bool autoQ = GsDraw_AutoQuality() != 0;
@@ -1426,7 +1484,7 @@ static void video_tab(PortVideo &v) {
     if (ImGui::BeginCombo("Internal resolution", label)) {
         for (int n = 1; n <= 8; n++) {
             snprintf(label, sizeof(label), "%dx  (%d x %d)", n, 512 * n, 448 * n);
-            if (ImGui::Selectable(label, n == v.scale)) { v.scale = n; GsDraw_AutoQualitySet(0); }
+            if (ImGui::Selectable(label, n == v.scale)) { v.scale = n; GsDraw_AutoQualitySet(0); Port_SettingSave("gfx_preset", 0); }
         }
         ImGui::EndCombo();
     }
@@ -1524,6 +1582,7 @@ static void video_tab(PortVideo &v) {
         ImGui::SetNextItemWidth(U(416.0f));
         if (ImGui::Combo("Smooth motion", &smooth, kSmooth, 4)) {
             GsDraw_AutoQualitySet(0); // (chosen by hand)
+            Port_SettingSave("gfx_preset", 0);
             gsInterp = smooth;
             Port_SettingSave("interp", gsInterp);
             Port_SettingsWrite();
@@ -1619,6 +1678,7 @@ static void effects_tab(PortVideo &v) {
         int lv = GsDraw_SmoothLevel();
         if (ImGui::SliderInt("Smooth models", &lv, 1, 5, lv <= 1 ? "Off" : "Level %d", ImGuiSliderFlags_AlwaysClamp)) {
             GsDraw_SmoothSet(lv);
+            Port_SettingSave("gfx_preset", 0); /* (changed by hand: the preset shows Custom) */
         }
         ImGui::SetItemTooltip("The fighters with many more triangles: round heads, arms, hair and clothes instead of\n"
                               "flat facets. Level 4 (the default) makes 16 triangles of each; 5 makes 25 and can stutter\n"
