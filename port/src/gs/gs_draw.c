@@ -255,7 +255,12 @@ static int menu_piece_moving(const Vtx *v, const Vtx *last, float x0, float x1, 
 /* When the game handed the list now being drawn over to the render thread (gs_core.c render_post; gpu_now's clock):
    for the in-between picture's "is there time" with the thread (gs_draw.c frame end). */
 static volatile uint64_t sListHandedNs;
-void GsGpu_ListHandedOver(void) { sListHandedNs = SDL_GetTicksNS(); }
+void GsGpu_ListHandedOver(void) { /* (gpu_now's clock below, CLOCK_MONOTONIC; chars43i took SDL's, another epoch: every tick
+                                      read as late and no in-between picture was drawn) */
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    sListHandedNs = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
 extern int Gs_OnRenderThread(void);
 
 void GsGpu_ListStart(void) {
