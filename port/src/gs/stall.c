@@ -88,9 +88,15 @@ static int stall_sample(HANDLE h, DWORD64 *rip) {
 static DWORD WINAPI stall_watch(LPVOID arg) {
     LONG lastTick[2] = {-1, -1};
     double nextAt[2] = {0, 0};
+    unsigned loops = 0;
     (void)arg;
     for (;;) {
         Sleep(2);
+        if (++loops % 2500 == 0) {
+            /* about every 5 s: the buffered log (plat_mem.c) out to its file in one write. The game can end without
+               the C library's end of program (its quit), which left the whole log of a play unwritten. */
+            fflush(stderr);
+        }
         for (int w = 0; w < 2; w++) {
             LONG64 since = sWatch[w].since;
             LONG tick = sWatch[w].tick;
