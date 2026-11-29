@@ -1193,6 +1193,65 @@ static void tex_decode(const TexDecode *d) {
     pthread_mutex_unlock(&sDecLock);
 }
 
+/* The cache without the textures last used before frame `keep`: they are released and the index made again. */
+static void tex_sweep(unsigned keep) {
+    uint32_t i;
+    int n;
+    for (n = 0, i = 0; i < (uint32_t)gsTexCount; i++) {
+        if (sTex[i].last >= keep) {
+            sTex[n++] = sTex[i];
+        } else {
+            sBackend->texDestroy(sTex[i].tex);
+        }
+    }
+    gsTexCount = n;
+    sLast = NULL;
+    memset(sTexBucket, 0, sizeof(sTexBucket));
+    for (i = 0; i < (uint32_t)gsTexCount; i++) {
+        uint32_t h = tex_bucket(sTex[i].tex0, sTex[i].texa, sTex[i].gen);
+        while (sTexBucket[h] != 0) {
+            h = (h + 1) & (TEX_BUCKETS - 1);
+        }
+        sTexBucket[h] = (uint16_t)(i + 1);
+    }
+}
+
+/* (29 Nov 2026) The graphics memory the cache's textures take, kept under a budget. The cache was only swept when it
+   held 8,192 textures, whatever their size, and an HD replacement takes 4 to 5 MB: in a 90 s fight at 4x the card's
+   memory went from 0.1 to 3.8 GB of the GTX 1650's 4 and on, and from there the driver moved textures in and out
+   of it (the render thread measured 60 to 100 ms inside the driver, the user's meter at 40-50 later in a fight).
+   Once a second the textures' size is added up (mipmaps a third more); over the budget, the ones used longest ago
+   go (unused for 20 s, then 4 s, then 1 s, then any not used in the last 4 frames: never this tick's or the
+   in-between picture's). BT3_TEX_MB / setting tex_mb: the budget in MB (default 1800; 0 = no budget). */
+static void tex_budget(void) {
+    static int mb = -1;
+    static const unsigned ages[] = {600, 120, 30, 4};
+    unsigned a;
+    if (mb < 0) {
+        const char *e = getenv("BT3_TEX_MB");
+        mb = e != NULL ? atoi(e) : Port_Setting("tex_mb", 1800);
+    }
+    if (mb <= 0 || gGsFrame % 30 != 0) {
+        return;
+    }
+    for (a = 0; a < sizeof(ages) / sizeof(ages[0]); a++) {
+        uint64_t bytes = 0;
+        uint32_t i;
+        for (i = 0; i < (uint32_t)gsTexCount; i++) {
+            uint64_t b = (uint64_t)sTex[i].rw * sTex[i].rh * 4u;
+            bytes += sTex[i].replaced == 1 ? b + b / 3 : b;
+        }
+        if (bytes <= (uint64_t)mb * 1024u * 1024u || gGsFrame <= ages[a]) {
+            return;
+        }
+        if (getenv("BT3_GS_VERBOSE") != NULL) {
+            fprintf(stderr, "gpu: frame %u: textures take %.0f MB (budget %d): those unused for %u frames go\n", gGsFrame,
+                    (double)bytes / 1048576.0, mb, ages[a]);
+        }
+        tex_sweep(gGsFrame - ages[a]);
+    }
+}
+
 /* GS memory -> an RGBA texture for the current TEX0 (alpha as stored: 0x80 is opaque). The back end makes
    the texture and takes the decoded pixels (freed after it has uploaded them). */
 static GsTex texture_get(int ctx) {
@@ -1260,26 +1319,9 @@ static GsTex texture_get(int ctx) {
     }
     if (gsTexCount == MAX_TEX) {
         /* full: drop everything not used for two seconds (or, failing that, not used this frame) in one sweep */
-        unsigned keep = gGsFrame > 120 ? gGsFrame - 120 : 0;
-        int pass, n;
-        for (pass = 0; pass < 2 && gsTexCount == MAX_TEX; pass++, keep = gGsFrame) {
-            for (n = 0, i = 0; i < (uint32_t)gsTexCount; i++) {
-                if (sTex[i].last >= keep) {
-                    sTex[n++] = sTex[i];
-                } else {
-                    sBackend->texDestroy(sTex[i].tex);
-                }
-            }
-            gsTexCount = n;
-        }
-        sLast = NULL;
-        memset(sTexBucket, 0, sizeof(sTexBucket));
-        for (i = 0; i < (uint32_t)gsTexCount; i++) {
-            uint32_t h = tex_bucket(sTex[i].tex0, sTex[i].texa, sTex[i].gen);
-            while (sTexBucket[h] != 0) {
-                h = (h + 1) & (TEX_BUCKETS - 1);
-            }
-            sTexBucket[h] = (uint16_t)(i + 1);
+        tex_sweep(gGsFrame > 120 ? gGsFrame - 120 : 0);
+        if (gsTexCount == MAX_TEX) {
+            tex_sweep(gGsFrame);
         }
         if (gsTexCount == MAX_TEX) {
             return gsWhite; /* this one frame uses more textures than the cache holds */
@@ -6122,6 +6164,7 @@ void GsGpu_FrameEnd(void) {
     if (gPortResim) { /* a frame that is only being re-run: nothing was recorded, nothing is shown */
         return;
     }
+    tex_budget(); /* (once a second: the textures' graphics memory under its budget) */
     if (gsSkipFrame) {
         /* A skipped tick: nothing was recorded. The tick before's last pictures, if any are still waiting, are
            shown now (its real one); nothing can be blended over the gap, so the next tick has no in-between
