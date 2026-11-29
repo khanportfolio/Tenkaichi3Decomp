@@ -28,6 +28,8 @@
 #include "gs_internal.h"
 #include "../port_addr.h"
 
+void Stall_Mark(int which, int busy); /* stall.c: the stall recorder (BT3_STALL_LOG, BT3_GS_VERBOSE) */
+
 #define SURF_W 1024
 #define SURF_H 1024
 
@@ -1283,7 +1285,9 @@ static void *render_thread(void *arg) {
             if (sGifRun >= 0) {
                 gifq_run(sGifRun); /* what the game sent on the GIF channel before handing this list over */
             }
+            Stall_Mark(1, 1);
             run_frozen();
+            Stall_Mark(1, 0);
             pthread_mutex_lock(&sLock);
             sListDone = 1;
             pthread_cond_broadcast(&sDone);
@@ -1526,6 +1530,7 @@ void Port_GsVif1Chain(uint32_t tadr, int tte) {
         return;
     }
     tChain = now_ns();
+    Stall_Mark(0, 0); /* (the tick's list is here) */
     if (sThreaded) {
         extern void GsGpu_InterpHurry(int on); /* gs_draw.c: the next list is here: the tick's real picture at once */
         GsGpu_InterpHurry(1);
@@ -1599,6 +1604,7 @@ void Port_GsVif1Chain(uint32_t tadr, int tte) {
         if (t - start > perMax) { perMax = t - start; }
     }
     start = t;
+    Stall_Mark(0, 1); /* (stall.c: the game's tick begins) */
     if (sThreaded) {
         if (getenv("BT3_GS_RACE") != NULL) {
             race_walk(tadr, 0);
