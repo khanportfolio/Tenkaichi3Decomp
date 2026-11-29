@@ -265,9 +265,56 @@ void Heap_Free(void *ptr) {
 
     if (block == NULL) {
         Heap_ReportBadFree();
+#ifdef PORT
+        {   /* (29 Nov 2026) A free of something that is no block of the heap. The game's own report is empty and
+               Heap_FreeBlock then wrote into address 0: on the PS2 low memory, unnoticed; on the PC a crash (reading
+               0x10), met leaving the menus for a fight after the character select. The free is left out and what
+               the heap looks like is written to the log, to find who handed over the pointer or broke a block. */
+            extern void Port_HeapBadFree(unsigned ptr, void *caller);
+            Port_HeapBadFree((u32)ptr, __builtin_return_address(0));
+            return;
+        }
+#endif
     }
     Heap_FreeBlock(block);
 }
+
+#ifdef PORT
+#include <stdio.h>
+/* Called by Port_HeapBadFree (port/src/plat_mem.c): each heap walked block by block from its start; the first
+   block whose header is not one (wrong magic, a size out of range) is reported with the one before it, whose data
+   probably ran over it. And what the pointer itself sits on. */
+void Heap_PortCheck(unsigned ptr) {
+    s32 i;
+    for (i = 0; i < HEAP_COUNT; i++) {
+        HeapBlock *block = gHeapStart[i], *prev = NULL;
+        u32 lo = (u32)gHeapStart[i], hi = (u32)gHeapEnd[i];
+        s32 n = 0;
+        if (ptr >= lo && ptr < hi) {
+            fprintf(stderr, "heap: the pointer is inside heap %d (0x%08x..0x%08x)\n", (int)i, (unsigned)lo, (unsigned)hi);
+        }
+        while (block != NULL && n < 100000) {
+            if (block->magic != HEAP_MAGIC || block->size < 0x20 || (u32)block + (u32)block->size > hi) {
+                fprintf(stderr, "heap: heap %d is broken at block %d (0x%08x: magic %08x size %d)", (int)i, (int)n,
+                        (unsigned)(u32)block, (unsigned)block->magic, (int)block->size);
+                if (prev != NULL) {
+                    fprintf(stderr, "; the block before it at 0x%08x has data 0x%08x of %d bytes (used %d)", (unsigned)(u32)prev,
+                            (unsigned)prev->data, (int)prev->dataSize, (int)prev->used);
+                }
+                fprintf(stderr, "\n");
+                break;
+            }
+            if (block->data == ptr || (u32)block + 0x20 == ptr) {
+                fprintf(stderr, "heap: the pointer's own block in heap %d is %s (size %d)\n", (int)i, block->used ? "in use" : "already free",
+                        (int)block->size);
+            }
+            prev = block;
+            block = Heap_NextBlock(block);
+            n++;
+        }
+    }
+}
+#endif
 
 void Heap_SetDebugValue(s32 value);
 void Heap_SetDebugFlag(u8 flag);

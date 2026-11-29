@@ -24,6 +24,22 @@
 
 static uint32_t sHeapNext = HEAP_FIRST, sHeapEnd = HEAP_END;
 
+/* (29 Nov 2026) src/sys/heap.c Heap_Free: a free of something that is no block of the game's heap (left out there
+   instead of crashing). The first 20 are written to the log with where they came from (an address in the program,
+   linked at 0x20000000: Tenkaichi3Decomp.exe+offset) and what the heap looks like (Heap_PortCheck). */
+void Port_HeapBadFree(unsigned ptr, void *caller) {
+    extern void Heap_PortCheck(unsigned ptr);
+    static int said;
+    if (said >= 20) {
+        return;
+    }
+    said++;
+    fprintf(stderr, "heap: a free of 0x%08x is no block of the game's heap: left out (from Tenkaichi3Decomp.exe+%llx)\n", ptr,
+            (unsigned long long)((uintptr_t)caller - 0x20000000u));
+    Heap_PortCheck(ptr);
+    fflush(stderr);
+}
+
 /* The 64-bit builds (the game's pointers 4 bytes wide, ptr32.py) keep the port's blocks for the game in a region of
    their own (Port_LowAlloc); the 32-bit build uses the C library's. */
 #if defined(__x86_64__) || defined(__APPLE__)
