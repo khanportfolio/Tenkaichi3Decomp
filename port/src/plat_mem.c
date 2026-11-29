@@ -143,6 +143,12 @@ int __wrap_main(int argc, char **argv) {
 
     sArgc = argc;
     sArgv = argv;
+    if (getenv("BT3_GS_VERBOSE") != NULL || getenv("BT3_STALL_LOG") != NULL) {
+        /* (29 Nov 2026) The timing lines go to a 1 MB buffer, written out when it is full or at the end: unbuffered,
+           each line was a write to the file while the other thread waited for the log, and the measuring itself
+           made a stutter once a second (seen with the stall recorder, gs/stall.c). A crash report has its own file. */
+        setvbuf(stderr, NULL, _IOFBF, 1 << 20);
+    }
     if (getenv("BT3_SIGN_TEST") != NULL) { /* testing the build key's signature (gs/net_match.c): prints and ends */
         extern int Match_SignTest(void);
         return Match_SignTest();
