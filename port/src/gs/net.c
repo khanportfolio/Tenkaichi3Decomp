@@ -75,6 +75,7 @@ static const uint32_t kVersion = NET_VERSION;
 #include "net_voice.h"
 #include "net_lobby.h"
 #include "net_update.h"
+#include "port_version.h" /* (generated: PORT_COMMIT, the mods number's program part) */
 static int sLobbyOther;
 
 /* What the meter shows (ui.cpp): the round trip time, and per second how often the game went back, how far, and
@@ -548,14 +549,11 @@ static unsigned long long mods_mine(void) {
             }
         }
     }
-#ifdef _WIN32
-    if (GetModuleFileNameA(NULL, path, sizeof(path)) > 0) {
-        mods_file(&h, path);
-    }
-#else
-    mods_file(&h, "/proc/self/exe");
-#endif
-    fprintf(stderr, "bt3: net: added characters: %d files, mods number %016llx\n", l.count, h);
+    /* (3 Dec 2026) and the program: the commit it was built from (port_version.h, PORT_COMMIT), not its file. The
+       file was hashed before, and a Windows .exe and a Mac program are never the same bytes, so a Windows player and
+       a Mac player with the same fighters always had them hidden ("the mods differ"). */
+    mods_fnv(&h, PORT_COMMIT, sizeof(PORT_COMMIT));
+    fprintf(stderr, "bt3: net: added characters: %d files, program %s, mods number %016llx\n", l.count, PORT_COMMIT, h);
     free(l.names);
     return sModsMine = h ? h : 1;
 }
