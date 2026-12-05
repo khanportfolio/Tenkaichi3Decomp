@@ -16,6 +16,9 @@
  * frame-buffer masks, 16-bit targets' precision.
  */
 #include <pthread.h>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1141,6 +1144,9 @@ static void tex_decode_share(const TexDecode *d) { /* takes chunks of rows until
 static void *tex_decode_worker(void *unused) {
     unsigned seen = 0;
     (void)unused;
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); /* (the drawing waits for them: performance cores) */
+#endif
     for (;;) {
         const TexDecode *d;
         pthread_mutex_lock(&sDecLock);

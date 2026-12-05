@@ -286,9 +286,93 @@ static void game_main(void) {
     sResult = main(sArgc, sArgv);
 }
 
+/* (5 Dec 2026) Two processors on a Mac: the render thread (gs_core.c) needs the window, and a Mac's windows and
+   events belong to the main thread. So with the render thread the roles swap: the game runs on a thread of its own
+   (on the same stack in the window), and the main thread becomes the render thread once gs_core.c asks for it
+   (Port_MacRunOnMain). Decided once, here, before the game starts (the settings are readable: the constructor
+   has already moved to the game's folder): BT3_GS_THREAD=0/1, else the setting "render_thread" (on by default on a
+   Mac), not with OpenGL, not with two logical processors or fewer, only when the window is drawn at all.
+   Both threads ask for the performance cores (QOS_CLASS_USER_INTERACTIVE): without it macOS may run the game on
+   an efficiency core, about a third as fast, and the fps falls. */
+#include <pthread.h>
+#include <pthread/qos.h>
+PORT_HOST static int sMainFree = -1;               /* 1: the game runs on its own thread, the main thread renders */
+PORT_HOST static pthread_t sMainThread;
+PORT_HOST static void *(*sMainJob)(void *);
+PORT_HOST static pthread_mutex_t sMainLock = PTHREAD_MUTEX_INITIALIZER;
+PORT_HOST static pthread_cond_t sMainWake = PTHREAD_COND_INITIALIZER;
+
+static int main_free_wanted(void) {
+    extern int Port_Setting(const char *name, int def);
+    extern volatile uint32_t gPortDataStripped;
+    const char *e = getenv("BT3_GS_THREAD"), *gs = getenv("BT3_GS");
+
+    if (gs != NULL ? strcmp(gs, "gpu") != 0 : gPortDataStripped != 1) {
+        return 0; /* no window (tests) or the software reference: nothing for a render thread to do */
+    }
+    if (e != NULL) {
+        return atoi(e) != 0;
+    }
+    return Port_Setting("render_thread", 1) != 0 && Port_Setting("gpu_api", 0) != 1 && sysconf(_SC_NPROCESSORS_ONLN) > 2;
+}
+
+int Port_MacRenderOnMain(void) {
+    return sMainFree == 1;
+}
+
+pthread_t Port_MacMainThread(void) {
+    return sMainThread;
+}
+
+/* gs_core.c: runs fn (the render thread's loop) on the main thread. */
+void Port_MacRunOnMain(void *(*fn)(void *)) {
+    pthread_mutex_lock(&sMainLock);
+    sMainJob = fn;
+    pthread_cond_broadcast(&sMainWake);
+    pthread_mutex_unlock(&sMainLock);
+}
+
+static void *game_thread(void *arg) {
+    (void)arg;
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    sGameStackTop = (uint8_t *)__builtin_frame_address(0);
+    gPortStage = "the game is running (on its own thread, on its stack in the window)";
+    sResult = main(sArgc, sArgv);
+    exit(sResult); /* (the main thread may be in the render loop, which only ends with the program) */
+    return NULL;
+}
+
 int __wrap_main(int argc, char **argv) {
     sArgc = argc;
     sArgv = argv;
+    sMainThread = pthread_self();
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    sMainFree = main_free_wanted();
+    if (sMainFree) {
+        pthread_attr_t attr;
+        pthread_t th;
+        void *(*job)(void *);
+        extern _Bool SDL_InitSubSystem(uint32_t flags);
+        /* The controllers first, here: SDL looks for plugged ones in the run loop of the thread that started them,
+           and the events (with that look) are read on this thread now (gs_input.c only counts one more start). */
+        SDL_InitSubSystem(0x00002000u); /* SDL_INIT_GAMEPAD */
+        pthread_attr_init(&attr);
+        pthread_attr_setstack(&attr, Port_Ptr(STACK_BASE), STACK_SIZE);
+        if (pthread_create(&th, &attr, game_thread, NULL) == 0) {
+            pthread_mutex_lock(&sMainLock);
+            while (sMainJob == NULL) {
+                pthread_cond_wait(&sMainWake, &sMainLock); /* the game ends the program itself (exit on its thread) */
+            }
+            job = sMainJob;
+            pthread_mutex_unlock(&sMainLock);
+            job(NULL);
+            for (;;) {
+                pause(); /* the render loop ended: the program is ending on the game's thread */
+            }
+        }
+        fprintf(stderr, "bt3: cannot start the game thread: the game runs on the main thread, without the render thread\n");
+        sMainFree = 0;
+    }
     sGameStackTop = (uint8_t *)Port_Ptr(STACK_BASE + STACK_SIZE);
     gPortStage = "the game is running (on its stack in the window)";
     Port_CallOnStack(game_main, sGameStackTop);

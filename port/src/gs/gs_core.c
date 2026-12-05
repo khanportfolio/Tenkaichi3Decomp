@@ -1179,6 +1179,7 @@ static int sJob;            /* 0 none, 1 start the GPU back end, 2 run a list */
 static uint32_t sJobTadr;
 static int sJobTte, sInitResult;
 static int sStopping; /* the program is ending: the render thread leaves its loop (render_stop) */
+static int sLeft; /* the render thread has left its loop */
 static int sListDone; /* the list being run has been drawn and its first picture shown (Smooth motion's others may follow) */
 static void run_chain(uint32_t tadr, int tte);
 static void run_frozen(void);
@@ -1269,6 +1270,8 @@ static void *render_thread(void *arg) {
             }
         }
         if (sStopping && sJob == 0) {
+            sLeft = 1;
+            pthread_cond_broadcast(&sDone);
             pthread_mutex_unlock(&sLock);
             return NULL;
         }
@@ -1330,8 +1333,15 @@ static void render_stop(void) {
     pthread_mutex_lock(&sLock);
     sStopping = 1;
     pthread_cond_broadcast(&sWake);
+#ifdef __APPLE__
+    while (!sLeft) { /* (the render loop runs on the main thread, which is not joined) */
+        pthread_cond_wait(&sDone, &sLock);
+    }
+    pthread_mutex_unlock(&sLock);
+#else
     pthread_mutex_unlock(&sLock);
     pthread_join(sThread, NULL);
+#endif
 }
 
 /* For the pad read (plat_stub.c), when the game has time to spare: returns once the list handed over last has been
@@ -1433,22 +1443,21 @@ static const char *gs_mode(void) {
 }
 
 static int render_thread_wanted(void) {
+#ifdef __APPLE__
+    /* A Mac: decided before the game started (plat_mem.c, main_free_wanted): with the render thread the game runs
+       on a thread of its own and the main thread, which a Mac's windows and events belong to, renders. */
+    extern int Port_MacRenderOnMain(void);
+    return Port_MacRenderOnMain();
+#else
     extern int Port_Setting(const char *name, int def);
     extern int SDL_GetNumLogicalCPUCores(void);
     const char *e = getenv("BT3_GS_THREAD");
     int want = e != NULL ? atoi(e) != 0 : Port_Setting("render_thread", 0) != 0;
-#ifdef __APPLE__
-    /* Off on a Mac (the window and its events live on the render thread, and macOS wants windows on the main
-       thread). (5 Dec 2026) BT3_GS_THREAD=1 still turns it on there, for testing on the user's MacBook Air M4 (its
-       fps fell at 4x); the setting alone does not. */
-    if (e == NULL) {
-        want = 0;
-    }
-#endif
     if (want && e == NULL && (Port_Setting("gpu_api", 0) == 1 || SDL_GetNumLogicalCPUCores() <= 2)) {
         want = 0;
     }
     return want;
+#endif
 }
 
 static int gs_on(void) {
@@ -1470,7 +1479,14 @@ static int gs_on(void) {
                on macOS (a window there is the main thread's), not with two logical processors or fewer. */
             sThreaded = render_thread_wanted();
             if (sThreaded) {
+#ifdef __APPLE__
+                extern pthread_t Port_MacMainThread(void);
+                extern void Port_MacRunOnMain(void *(*fn)(void *));
+                sThread = Port_MacMainThread();
+                Port_MacRunOnMain(render_thread);
+#else
                 pthread_create(&sThread, NULL, render_thread, NULL);
+#endif
                 render_post(1, 0, 0);
                 render_wait();
                 sGpu = sInitResult;
