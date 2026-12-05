@@ -640,6 +640,9 @@ static void pipelines_preload(void) {
     fprintf(stderr, "bt3: %d pipelines of earlier runs created in %.0f ms (%s)\n", n, (double)(gpu_now() - t0) / 1e6, pipeline_file());
 }
 
+#define GRADE_W 640 /* the colour grade works on this part of a buffer (GS pixels): the picture and a margin */
+#define GRADE_H 512
+
 /* The pipeline of a key gs_draw.c derived from GS state: cached here, created on first sight. */
 static int pipe_get(uint32_t key) {
     int i;
@@ -1561,8 +1564,20 @@ static void vk_frame_end(void) {
                     for (tci.num_levels = 1; ((m / 2) >> tci.num_levels) > 0; tci.num_levels++) {
                     }
                     sBright = SDL_CreateGPUTexture(sDev, &tci);
+                    if (sGradeCopy != NULL) { /* (black once: only the picture's part is copied in from now on) */
+                        SDL_GPUColorTargetInfo ct;
+                        SDL_GPURenderPass *cl;
+                        SDL_zero(ct);
+                        ct.texture = sGradeCopy;
+                        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+                        ct.store_op = SDL_GPU_STOREOP_STORE;
+                        cl = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+                        SDL_EndGPURenderPass(cl);
+                    }
                 }
                 if (sGradeCopy != NULL) {
+                    Uint32 gw = (GRADE_W * SCALE < w ? GRADE_W * SCALE : w), gh = (GRADE_H * SCALE < h ? GRADE_H * SCALE : h);
+                    SDL_Rect gsc = {0, 0, (int)gw, (int)gh}, gbsc = {0, 0, (int)(gw / 2), (int)(gh / 2)};
                     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
                     SDL_GPUTextureLocation from, to;
                     SDL_GPUColorTargetInfo ft;
@@ -1573,7 +1588,11 @@ static void vk_frame_end(void) {
                     SDL_zero(to);
                     from.texture = sTgCol[d->target];
                     to.texture = sGradeCopy;
-                    SDL_CopyGPUTextureToTexture(cp, &from, &to, w, h, 1, false);
+                    /* (5 Dec 2026) Only the part of the buffer that holds the picture (512 x 448 GS pixels; 640 x 512 kept, a
+                       margin for other screen modes): the buffer is 1024 x 1024 GS pixels, and copying, brightening and
+                       grading all of it was most of a picture's time at 5x and 6x (10 and 16 ms on the user's M4:
+                       40 and 32 pictures a second). */
+                    SDL_CopyGPUTextureToTexture(cp, &from, &to, gw, gh, 1, false);
                     SDL_EndGPUCopyPass(cp);
                     SDL_GenerateMipmapsForGPUTexture(cmd, sGradeCopy);
                     {   /* the scene's average into the slow one (the first time: taken as it is) */
@@ -1607,10 +1626,11 @@ static void vk_frame_end(void) {
                         float bp[4] = {gsGradeFx[1], 0.12f, d->blendc, 0.0f};
                         SDL_zero(bt);
                         bt.texture = sBright;
-                        bt.load_op = SDL_GPU_LOADOP_DONT_CARE;
+                        bt.load_op = SDL_GPU_LOADOP_CLEAR; /* (outside the picture's part: black, not left over) */
                         bt.store_op = SDL_GPU_STOREOP_STORE;
                         pass = SDL_BeginGPURenderPass(cmd, &bt, 1, NULL);
                         SDL_BindGPUGraphicsPipeline(pass, sBrightPipe);
+                        SDL_SetGPUScissor(pass, &gbsc);
                         bs[0].texture = sGradeCopy;
                         bs[0].sampler = sGradeSampler;
                         bs[1].texture = sTgDep[d->target];
@@ -1629,6 +1649,7 @@ static void vk_frame_end(void) {
                     ft.store_op = SDL_GPU_STOREOP_STORE;
                     pass = SDL_BeginGPURenderPass(cmd, &ft, 1, NULL);
                     SDL_BindGPUGraphicsPipeline(pass, sGradePipe);
+                    SDL_SetGPUScissor(pass, &gsc);
                     fs[0].texture = sGradeCopy;
                     fs[0].sampler = sGradeSampler; /* (level 0 at its own size; the blurs from the mipmaps) */
                     fs[1].texture = sTgDep[d->target]; /* (the ambient shadows read the depth) */
