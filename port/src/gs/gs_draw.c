@@ -90,6 +90,10 @@ static const char *env_once(const char *name) {
    game's thread while it waits inside a blank (the start of an online match, gs/net.c), so that the window shows
    something and does not look hung. The frame being recorded is set aside and left as it was for the blank's own
    end. At most every 1/30 s. Nothing of the game's state is touched (the renderer's memory is not part of it). */
+static void hold_frame_end(void) {
+    sBackend->frameEnd();
+}
+
 void Gs_HoldFrame(void) {
     static uint64_t last;
     uint64_t now = SDL_GetTicksNS();
@@ -102,9 +106,17 @@ void Gs_HoldFrame(void) {
     if (Gs_RenderThreaded() && !Gs_OnRenderThread() && GsGpu_BackendIsGl()) {
         return; /* (OpenGL on the render thread: its context is that thread's) */
     }
-    Gs_RenderIdle(); /* (from the game's thread: the list and the back end are the render thread's while it runs one) */
     gsDrawCount = gsVertCount = gsVuVertCount = gsVuIdxCount = gsVuUniCount = 0;
-    sBackend->frameEnd();
+#ifdef __APPLE__
+    if (Gs_RenderThreaded() && !Gs_OnRenderThread()) {
+        extern void Gs_RenderCall(void (*fn)(void)); /* gs_core.c: a Mac's window is the render thread's */
+        Gs_RenderCall(hold_frame_end);
+    } else
+#endif
+    {
+        Gs_RenderIdle(); /* (from the game's thread: the list and the back end are the render thread's while it runs one) */
+        sBackend->frameEnd();
+    }
     gsDrawCount = draws;
     gsVertCount = verts;
     gsVuVertCount = vuVerts;

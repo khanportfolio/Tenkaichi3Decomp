@@ -1180,6 +1180,7 @@ static uint32_t sJobTadr;
 static int sJobTte, sInitResult;
 static int sStopping; /* the program is ending: the render thread leaves its loop (render_stop) */
 static int sLeft; /* the render thread has left its loop */
+static void (*sCallFn)(void); /* job 3: Gs_RenderCall */
 static int sListDone; /* the list being run has been drawn and its first picture shown (Smooth motion's others may follow) */
 static void run_chain(uint32_t tadr, int tte);
 static void run_frozen(void);
@@ -1277,6 +1278,10 @@ static void *render_thread(void *arg) {
         }
         if (sJob == 1) {
             sInitResult = GsGpu_Init();
+        } else if (sJob == 3) { /* Gs_RenderCall */
+            pthread_mutex_unlock(&sLock);
+            sCallFn();
+            pthread_mutex_lock(&sLock);
         } else {
             uint32_t tadr = sJobTadr;
             int tte = sJobTte;
@@ -1320,6 +1325,17 @@ static void render_wait(void) {
         pthread_cond_wait(&sDone, &sLock);
     }
     pthread_mutex_unlock(&sLock);
+}
+
+/* From the game's thread: fn on the render thread, waited for (with the render thread only). On a Mac the window
+   and its events are the render thread's (the main thread's): a picture shown from the game's thread there ended
+   the program (Gs_HoldFrame at the start of an online match, 5 Dec 2026). */
+static void render_post(int job, uint32_t tadr, int tte);
+void Gs_RenderCall(void (*fn)(void)) {
+    render_wait();
+    sCallFn = fn;
+    render_post(3, 0, 0);
+    render_wait();
 }
 
 /* At the program's end (atexit), from the game's thread: the list being drawn is finished, then the thread leaves
