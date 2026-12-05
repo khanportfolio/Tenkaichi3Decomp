@@ -1438,7 +1438,12 @@ static int render_thread_wanted(void) {
     const char *e = getenv("BT3_GS_THREAD");
     int want = e != NULL ? atoi(e) != 0 : Port_Setting("render_thread", 0) != 0;
 #ifdef __APPLE__
-    want = 0;
+    /* Off on a Mac (the window and its events live on the render thread, and macOS wants windows on the main
+       thread). (5 Dec 2026) BT3_GS_THREAD=1 still turns it on there, for testing on the user's MacBook Air M4 (its
+       fps fell at 4x); the setting alone does not. */
+    if (e == NULL) {
+        want = 0;
+    }
 #endif
     if (want && e == NULL && (Port_Setting("gpu_api", 0) == 1 || SDL_GetNumLogicalCPUCores() <= 2)) {
         want = 0;
