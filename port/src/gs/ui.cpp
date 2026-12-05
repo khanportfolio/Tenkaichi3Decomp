@@ -2823,6 +2823,9 @@ static void story_draw(void) {
     ImFont *font = ImGui::GetFont();
     float size = io.DisplaySize.y / 26.0f;
     float wrap = io.DisplaySize.x * 0.8f;
+    if (!(size >= 1.0f) || font == NULL) { // (a window with no size: minimised or hidden. A font size of 0 is an
+        return;                            // assertion in Dear ImGui, which ended the Mac's program: 5 Dec 2026)
+    }
     ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, wrap, sStoryLine);
     float x = (io.DisplaySize.x - extent.x) * 0.5f, y = io.DisplaySize.y * 0.82f;
     float pad = size * 0.5f;
@@ -3825,6 +3828,9 @@ static bool frame_build(void) {
             }
             dl->AddText(font, size, ImVec2(x, y), IM_COL32(255, 255, 255, 255), text);
         }
+    }
+    if (banner && (!(ImGui::GetFontSize() >= 1.0f) || !(ImGui::GetIO().DisplaySize.y >= 1.0f) || ImGui::GetFont() == NULL)) {
+        banner = false; // (a window with no size: see story_draw)
     }
     if (banner) { // the start of an online match (Port_UiBanner): in the middle, large, outlined
         ImGuiIO &io = ImGui::GetIO();
