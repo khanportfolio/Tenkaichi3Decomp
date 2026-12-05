@@ -38,7 +38,9 @@
 #include "../port_addr.h"
 
 #define SPU_SIZE 0x200000
-#define VOICES 48
+/* 96 voices (5 Dec 2026, was 48): in a busy fight all 48 were taken and a new effect took over the first one, which
+   was often a fighter's line, cut off mid-sentence (reported by the user). Mixing more costs next to nothing. */
+#define VOICES 96
 #define OUT_RATE 48000
 /* Loudness of the effects against the music. 0.55 (a guess) was too loud by the user's ear. 0.25 follows the
    chain the console had: sequence volume, note velocity and timbre volume are each 100 of 127 ((100/127)^3 = 0.49)
@@ -396,10 +398,29 @@ static void play(int mask, int id, int volume, int pan, int pitch, int handle) {
             break;
         }
     }
-    if (pick < 0) { /* all busy: take one that is being stopped, else the first */
-        for (k = 0; k < VOICES && !sVoices[k].stopping; k++) {
+    if (pick < 0) { /* all busy: one that is being stopped, else the oldest effect, the oldest line only if all are lines */
+        int line = -1;
+        for (k = 0; k < VOICES; k++) {
+            const Voice *o = &sVoices[k];
+            if (o->stopping) {
+                pick = k;
+                break;
+            }
+            if (o->bank == 4 || o->bank == 5) { /* (the fighters' voice banks) */
+                if (line < 0 || o->serial < sVoices[line].serial) {
+                    line = k;
+                }
+            } else if (pick < 0 || o->serial < sVoices[pick].serial) {
+                pick = k;
+            }
         }
-        pick = k < VOICES ? k : 0;
+        if (pick < 0) {
+            pick = line >= 0 ? line : 0;
+        }
+        if (getenv("BT3_SND_VERBOSE") != NULL) {
+            fprintf(stderr, "se: all %d voices busy: bank %d effect %d ends for bank %d effect %d\n", VOICES, sVoices[pick].bank,
+                    sVoices[pick].id, slot, id);
+        }
     }
     v = &sVoices[pick];
     memset(v, 0, sizeof(*v));
@@ -595,6 +616,15 @@ int func_002967C0(int block, int cmd, int core, int mode, void *iopAddr, uint32_
     if (cmd == 0x80D0) {
         if (iopAddr != NULL && spuAddr < SPU_SIZE && size <= SPU_SIZE - spuAddr) {
             if (sStream != NULL) { SDL_LockAudioStream(sStream); }
+            if (getenv("BT3_SND_VERBOSE") != NULL) { /* (a line cut off mid-sentence: its samples replaced under it?) */
+                int k;
+                for (k = 0; k < VOICES; k++) {
+                    const Voice *o = &sVoices[k];
+                    if (o->on && !o->stopping && o->pos >= spuAddr && o->pos < spuAddr + size) {
+                        fprintf(stderr, "se: new sound data at %06X..%06X over playing bank %d effect %d\n", spuAddr, spuAddr + size, o->bank, o->id);
+                    }
+                }
+            }
             memcpy(&sSpu[spuAddr], iopAddr, size);
             if (sStream != NULL) { SDL_UnlockAudioStream(sStream); }
         }
