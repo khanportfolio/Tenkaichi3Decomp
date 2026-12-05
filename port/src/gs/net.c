@@ -293,16 +293,18 @@ void Port_NetRules(int *type, int *dp, int *time) {
    entered `delay` blanks ahead and takes half the round trip plus up to a blank (it waits for the next look at
    the socket) to arrive, so the game runs about ceil(trip / 2 / 16.7 + 1) - delay blanks on guesses. The delay
    is what keeps that at 4 or under: 1 on a good line (up to about 130 ms), more beyond, 6 at most. */
-static int auto_delay(int rttMs) {
-    int ticks, delay;
+/* (5 Dec 2026) `roll` is the rollback the match really has: the guesses only cover that many blanks (4 at most are
+   wanted, as before). Counted as 4 whatever the rollback was, a lobby set to rollback 2 got a delay 2 blanks short. */
+static int line_blanks(int rttMs) {
+    int blankUs = 16683 * 1000 / Port_NetSpeedMilli(); /* (a blank is shorter at 120%) */
+    return (rttMs * 1000 / 2 + blankUs - 1) / blankUs + 1;  /* ceil(one way in blanks) + 1 */
+}
+static int auto_delay(int rttMs, int roll) {
+    int delay;
     if (rttMs < 0) {
         return 2;
     }
-    {
-        int blankUs = 16683 * 1000 / Port_NetSpeedMilli(); /* (a blank is shorter at 120%) */
-        ticks = (rttMs * 1000 / 2 + blankUs - 1) / blankUs + 1; /* ceil(one way in blanks) + 1 */
-    }
-    delay = ticks - 4;
+    delay = line_blanks(rttMs) - (roll < 4 ? roll : 4);
     return delay < 1 ? 1 : delay > 6 ? 6 : delay;
 }
 
@@ -2368,7 +2370,26 @@ static void net_start(int role, const char *host, const char *join) {
             SDL_Delay(1);
         }
         if (sAutoDelay) {
-            sDelay = auto_delay(sSetupRtt);
+            sDelay = auto_delay(sSetupRtt, sRollMax);
+        } else if (sSetupRtt >= 0 && getenv("BT3_NET_DELAY") == NULL) {
+            /* (5 Dec 2026) A delay chosen by hand that, with the rollback, cannot cover this line: the game stopped
+               for the other player's input at nearly every blank (the user's match at 174 ms with rollback 2 and
+               delay 0: a 115 ms wait every 100 ms, about 15 pictures a second). Raised to what the line needs, up
+               to 6 (the delay only moves each press a little later; the waits stop). The joiner takes it from the
+               host's choices below. */
+            int need = line_blanks(sSetupRtt) - (sRollMax < 8 ? sRollMax : 8);
+            if (need > 6) {
+                need = 6;
+            }
+            if (sDelay < need) {
+                char note[200];
+                fprintf(stderr, "bt3: net: input delay %d with rollback %d is too short for a %d ms line: %d instead\n",
+                        sDelay, sRollMax, sSetupRtt, need);
+                snprintf(note, sizeof(note), "Long-distance connection (ping %d ms): input delay raised from %d to %d so the "
+                         "game does not stop to wait.", sSetupRtt, sDelay, need);
+                Port_UiNotice(note);
+                sDelay = need;
+            }
         }
         fprintf(stderr, "bt3: net: round trip %d ms%s\n", sSetupRtt, sAutoDelay ? " (the input delay is chosen from it)" : "");
         start = SDL_GetTicksNS();
