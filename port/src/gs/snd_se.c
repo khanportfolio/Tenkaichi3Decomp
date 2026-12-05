@@ -78,6 +78,7 @@ typedef struct Voice {
     float fade;                /* 1 = playing; goes down to 0 after a stop */
     int stopping;
     unsigned serial;           /* which start of an effect this voice plays (sHeard) */
+    uint64_t startNs;          /* when it started (BT3_SND_VERBOSE: how long a line played before it was stopped) */
 } Voice;
 
 /* Beside the sound chip's memory: room for the clip banks this copy plays in the place of the game's (voice_own_bank). */
@@ -436,6 +437,7 @@ static void play(int mask, int id, int volume, int pan, int pitch, int handle) {
     v->gr = (float)(sin(theta) * 1.41421356) * ((float)volume / 127.0f) * sBanks[slot].volume * SE_GAIN(slot);
     v->on = 1;
     v->serial = ++sSerial;
+    v->startNs = SDL_GetTicksNS();
     heard(slot, id, pick);
     if (getenv("BT3_SND_VERBOSE") != NULL) {
         fprintf(stderr, "se: play bank %d effect %d: %u Hz, volume %d, pan %d, pitch %d, handle %d\n", slot, id, rate, volume, pan, pitch, handle);
@@ -449,6 +451,10 @@ static void stop(int mask, int id, int handle) {
     for (k = 0; k < VOICES; k++) {
         Voice *v = &sVoices[k];
         if (v->on && ((handle >= 0 && v->handle == handle) || (handle < 0 && (mask & (1 << v->bank)) && (id < 0 || v->id == id)))) {
+            if (!v->stopping && (v->bank == 4 || v->bank == 5) && getenv("BT3_SND_VERBOSE") != NULL) {
+                fprintf(stderr, "se: the game stops line bank %d effect %d after %u ms (%s)\n", v->bank, v->id,
+                        (unsigned)((SDL_GetTicksNS() - v->startNs) / 1000000ull), handle >= 0 ? "by its handle" : id >= 0 ? "by its number" : "the whole bank");
+            }
             v->stopping = 1;
         }
     }
