@@ -2017,8 +2017,10 @@ extern void EftTechEvt_RequestStop(s32 objId);
 #define EftRushShot_CreateModels ((void (*)(EftTask *task))EftRushShot_CreateModels)
 #define EftRushShot_UpdateModels ((void (*)(EftTask *task))EftRushShot_UpdateModels)
 extern void EftFlash_Start(EftFlashArg *arg);
-extern s32 EftStreak_Start(s32 objId, s32 kind, s32 arg2, f32 angle);
-#define EftStreak_Stop ((void (*)(s32 handle))EftStreak_Stop)
+/* (6 Dec 2026) A pointer, as eft_t_b.c returns it: declared here as s32 (and EftStreak_Stop cast to take an s32), the
+   handle lost its upper half on a Mac, where the game's memory lies above 4 GB, and EftStreak_Stop crashed (a rush
+   technique's stage effect, user's online match, three times). Harmless on Windows and Linux (addresses below 4 GB). */
+extern void *EftStreak_Start(s32 objId, s32 kind, s32 arg2, f32 angle);
 extern void EftDelaySe_Start(s32 objId, EftSparkTbl *tbl, s32 count);
 extern void EftObj_Destroy(s32 handle);
 #define BtlTask_SetDead ((void (*)(EftTask *task))BtlTask_SetDead)
@@ -2127,7 +2129,7 @@ void EftRushShot_UpdateStageFx(EftTask *task) {
         }
         if (w->flags & EFT_RUSHSHOT_STAGE_FX) {
             EftStreak_Stop(w->stageFx[i]);
-            w->stageFx[i] = 0;
+            w->stageFx[i] = NULL;
             w->flags &= ~EFT_RUSHSHOT_STAGE_FX;
         }
     }

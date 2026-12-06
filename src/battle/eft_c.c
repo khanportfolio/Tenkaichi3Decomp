@@ -78,11 +78,13 @@ extern void EftPrim_DrawQuadDepth(Vec4 *pos, Vec4 *color, f32 w, f32 h, f32 u0, 
 
 /* The geyser (eft_b.c) and the emitters it starts (eft_g.c smoke, eft_e.c steam). */
 extern void EftGeyser_Update(EftTask *task);
-extern s32 EftSmoke_Create(EftGeyserSmokeArg *arg);
-extern s32 EftSmoke_GetPos(s32 handle);
-extern s32 EftSteam_Create(EftGeyserSteamArg *arg);
-extern void EftSteam_SetPaused(s32 handle, s32 on);
-extern s32 EftSteam_GetWork(s32 handle);
+/* (6 Dec 2026) Pointers, as eft_g.c / eft_e.c have them: declared as s32 here, the handles lost their upper half on a
+   Mac (the game's memory lies above 4 GB) once stored in the geyser's work. */
+extern void *EftSmoke_Create(EftGeyserSmokeArg *arg);
+extern void *EftSmoke_GetPos(void *handle);
+extern void *EftSteam_Create(EftGeyserSteamArg *arg);
+extern void EftSteam_SetPaused(void *handle, s32 on);
+extern void *EftSteam_GetWork(void *handle);
 
 extern void EftGndDust_InitTemplate(void);
 
@@ -134,8 +136,8 @@ static inline u8 EftTask_IsDead(EftTask *task) {
 }
 
 /* Returns EftSmoke_GetPos of a live geyser's smoke emitter, 0 when the task is not a geyser or has none. */
-s32 EftGeyser_GetSmokePos(EftTask *task) {
-    s32 fx;
+void *EftGeyser_GetSmokePos(EftTask *task) {
+    void *fx;
 
     if (task == NULL) {
         return 0;
@@ -154,8 +156,8 @@ s32 EftGeyser_GetSmokePos(EftTask *task) {
 }
 
 /* Returns EftSteam_GetWork of a live geyser's steam emitter, 0 when the task is not a geyser or has none. */
-s32 EftGeyser_GetSteamWork(EftTask *task) {
-    s32 fx;
+void *EftGeyser_GetSteamWork(EftTask *task) {
+    void *fx;
 
     if (task == NULL) {
         return 0;
