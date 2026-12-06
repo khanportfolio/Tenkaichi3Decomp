@@ -752,8 +752,29 @@ static int pipe_get(uint32_t key) {
 /* How a finished picture reaches the display. on = 0: without waiting for it (MAILBOX: no tearing, no wait; else
    IMMEDIATE); on = 1: at its refresh (VSYNC, the settings window's "V-sync"). */
 static int sVsyncPending = -1; /* asked for from the settings window: -1 nothing, else 0 / 1 */
+static int sVsyncSetting;      /* the setting "V-sync" as the player left it */
+static int sVsyncNow = -1;     /* what the swapchain does now (vsync_apply) */
 
 static void vsync_apply(int on);
+
+/* (7 Dec 2026) The game's pace can be faster than the screen: an online match runs at 114% (68.4 vertical blanks a
+   second, gs/net.c NET_SPEED_STANDARD), and the Cheats tab's game speed can be set above 100. With V-sync's wait
+   against a 60 Hz screen every picture was held to the screen's 60: the game fell behind its own pace (and the other
+   player's), and the picture rate dropped to about 50 in online fights only (the user, an i5 laptop with V-sync on:
+   "when I play online the fps drops too much compared to offline"). While the pace is faster than the screen's
+   refresh the pictures go out without the wait (MAILBOX: no tearing either), whatever the setting says; at the
+   game's own pace, or on a screen fast enough, the setting is followed as before. BT3_VSYNC_KEEP=1: the old way. */
+extern int Port_SpeedMilli(void); /* plat_stub.c: 1000 = the game's own pace */
+static int sScreenMilliHz = 60000; /* the screen's refresh x 1000, looked up once on the main thread (vk_init): the
+                                      frames may be drawn on the render thread, where macOS wants no window calls */
+static int vsync_wanted(void) {
+    int blanksMilli;
+    if (!sVsyncSetting || getenv("BT3_VSYNC_KEEP") != NULL) {
+        return sVsyncSetting;
+    }
+    blanksMilli = (int)(59940LL * Port_SpeedMilli() / 1000); /* (the game's vertical blanks a second, x 1000) */
+    return blanksMilli <= sScreenMilliHz + 500; /* (59.94 against 60 Hz is the game's own pace: the wait stays) */
+}
 
 /* From the settings window, which is drawn inside a frame: the swapchain's picture of that frame is already taken,
    and changing how it presents then made the driver crash in the window's own drawing (found by the user: ticking
@@ -774,7 +795,9 @@ static void vsync_apply(int on) {
         mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
     }
     SDL_SetGPUSwapchainParameters(sDev, sWindow, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode);
-    fprintf(stderr, "bt3: present mode %s\n", mode == SDL_GPU_PRESENTMODE_MAILBOX ? "mailbox" : mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? "immediate" : "vsync");
+    sVsyncNow = on;
+    fprintf(stderr, "bt3: present mode %s%s\n", mode == SDL_GPU_PRESENTMODE_MAILBOX ? "mailbox" : mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? "immediate" : "vsync",
+            !on && sVsyncSetting ? " (V-sync is on, but the game's pace is faster than the screen's refresh: no wait)" : "");
 }
 
 /* --- init --------------------------------------------------------------------------------------- */
@@ -803,7 +826,14 @@ static int vk_init(void) {
     }
     /* The game paces itself at 30 frames per second; waiting for the display's own refresh on top of that
        (VSYNC) costs up to a refresh period per frame. Prefer MAILBOX (no tearing, no wait), then IMMEDIATE. */
-    vsync_apply(Port_Setting("vsync", 0)); /* (the setting "V-sync" asks for the wait all the same) */
+    {
+        const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(sWindow));
+        if (m != NULL && m->refresh_rate > 1.0f) {
+            sScreenMilliHz = (int)(m->refresh_rate * 1000.0f + 0.5f);
+        }
+    }
+    sVsyncSetting = Port_Setting("vsync", 0) != 0;
+    vsync_apply(vsync_wanted()); /* (the setting "V-sync" asks for the wait all the same, at the game's own pace) */
     sVs = shader(SHADER_CODE(kGsVert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sFs = shader(SHADER_CODE(kGsFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sFsNz = shader(SHADER_CODE(kGsnzFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -1272,8 +1302,14 @@ static void vk_frame_end(void) {
 
     GsGpu_TitlePoll();
     if (sVsyncPending >= 0) {
-        vsync_apply(sVsyncPending);
+        sVsyncSetting = sVsyncPending;
         sVsyncPending = -1;
+    }
+    {   /* (the setting, or the game's pace against the screen's refresh, vsync_wanted: changed at a frame's start) */
+        int want = vsync_wanted();
+        if (want != sVsyncNow) {
+            vsync_apply(want);
+        }
     }
     {   /* "Low input lag" (plat_stub.c): no more than one picture may be on its way to the screen at a time (the
            library allows two by default, which is a picture more of delay whenever the graphics chip or V-sync
