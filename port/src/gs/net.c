@@ -346,6 +346,7 @@ static unsigned sRollbacks, sRollTicks, sStalls;
 static int32_t sTheirAhead, sMyAhead;
 static int sBalance;  /* (mine - theirs), smoothed, in 1/16 blank */
 static unsigned sSlowed;
+static unsigned sEased;  /* blanks made a little longer because the guesses were nearly used up (roll_tick) */
 extern unsigned gPortPaceShiftNs;
 
 /* BT3_NET_LATENCY=<ms>: testing, a line that takes that long one way. What is sent waits in a queue. */
@@ -759,6 +760,31 @@ static void send_to_peer(const void *buf, int n) {
         }
         if (muteAt >= 0 && sConnected && Port_NetTick() >= (unsigned)muteAt) {
             return;
+        }
+    }
+    {   /* testing: BT3_NET_SPIKE=<every ms>:<ms>: a drop-out of that length that often (counted from the first
+           packet): what is sent during one arrives when it ends, as on an unsteady line. */
+        static int every = -1, len;
+        static uint64_t first;
+        uint64_t now = SDL_GetTicksNS();
+        if (every < 0) {
+            const char *e = getenv("BT3_NET_SPIKE");
+            every = 0;
+            if (e != NULL && sscanf(e, "%d:%d", &every, &len) != 2) {
+                every = 0;
+            }
+            first = now;
+        }
+        if (every > 0 && len > 0 && n <= (int)sizeof(sQueue[0].data) && sQueueTail - sQueueHead < 256) {
+            uint64_t in = (now - first) % ((uint64_t)every * 1000000ull);
+            if (in < (uint64_t)len * 1000000ull || sLatencyMs > 0) {
+                uint64_t hold = in < (uint64_t)len * 1000000ull ? (uint64_t)len * 1000000ull - in : 0;
+                sQueue[sQueueTail % 256].due = now + hold + (uint64_t)sLatencyMs * 1000000ull;
+                sQueue[sQueueTail % 256].n = n;
+                memcpy(sQueue[sQueueTail % 256].data, buf, (size_t)n);
+                sQueueTail++;
+                return;
+            }
         }
     }
     if (sLatencyMs > 0 && n <= (int)sizeof(sQueue[0].data) && sQueueTail - sQueueHead < 256) {
@@ -2703,6 +2729,21 @@ static void roll_tick(unsigned tick) {
             gone(tick);
         }
         t0 = last = SDL_GetTicksNS();
+        /* (6 Dec 2026) One or two blanks before the guesses run out, this blank lasts a little longer (3 or 6 ms),
+           so that the other player's input has that much more time to arrive: when the line has a short drop-out
+           the game runs a little slower for a moment instead of stopping. The other copy then sees itself ahead
+           (sTheirAhead) and slows as well. Only with rollback of 6 or more; on a line the delay suits the
+           guesses never come that near (auto_delay keeps them at 4 or under). BT3_NET_NOEASE=1: not done. */
+        if (sRollMax >= 6 && tick < sHave[other] + (uint32_t)sRollMax && sHave[other] + (uint32_t)sRollMax - tick <= 2) {
+            static int noEase = -1;
+            if (noEase < 0) {
+                noEase = getenv("BT3_NET_NOEASE") != NULL;
+            }
+            if (!noEase) {
+                gPortPaceShiftNs += sHave[other] + (uint32_t)sRollMax - tick == 1 ? 6000000u : 3000000u;
+                sEased++;
+            }
+        }
         if (tick >= sHave[other] + (uint32_t)sRollMax) {
             WaitMark w = wait_begin(t0);
             sStalls++;
@@ -2763,9 +2804,9 @@ static void roll_tick(unsigned tick) {
         }
         sync_check(sChecked, tick); /* (every blank below sChecked was run with their real input) */
         if (tick % 600 == 0 && getenv("BT3_GS_VERBOSE") != NULL) {
-            fprintf(stderr, "net: blank %u: %u rollbacks (%.1f blanks each), %u waits in the last 600 blanks; ahead %d, they %d, slowed %u ms; %u checks against the other copy\n", tick, sRollbacks,
-                    sRollbacks != 0 ? (double)sRollTicks / sRollbacks : 0.0, sStalls, (int)sMyAhead, (int)sTheirAhead, sSlowed, sSyncCompared);
-            sRollbacks = sRollTicks = sStalls = sSlowed = sSyncCompared = 0;
+            fprintf(stderr, "net: blank %u: %u rollbacks (%.1f blanks each), %u waits in the last 600 blanks; ahead %d, they %d, slowed %u ms, eased %u blanks; %u checks against the other copy\n", tick, sRollbacks,
+                    sRollbacks != 0 ? (double)sRollTicks / sRollbacks : 0.0, sStalls, (int)sMyAhead, (int)sTheirAhead, sSlowed, sEased, sSyncCompared);
+            sRollbacks = sRollTicks = sStalls = sSlowed = sEased = sSyncCompared = 0;
         }
     }
     if (Port_RollSave() != 0) {

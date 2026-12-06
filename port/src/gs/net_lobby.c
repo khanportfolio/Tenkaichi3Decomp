@@ -1574,7 +1574,7 @@ static void owner_say(int k, const char *text) {
 }
 
 static int rule_count(int which) {
-    return which == LOBBY_RULE_BATTLE ? 5 : which == LOBBY_RULE_TIME ? 5 : which == LOBBY_RULE_ROLLBACK ? 5 : which == LOBBY_RULE_DELAY ? 8 : 0;
+    return which == LOBBY_RULE_BATTLE ? 5 : which == LOBBY_RULE_TIME ? 5 : which == LOBBY_RULE_ROLLBACK ? 7 : which == LOBBY_RULE_DELAY ? 8 : 0;
 }
 
 static void owner_do(int what, int a, int b) {
@@ -1669,9 +1669,15 @@ static void owner_do(int what, int a, int b) {
                 sL.speed = kSpeeds[i];
             } else if (rule_count(a) > 0) {
                 int *v = a == LOBBY_RULE_BATTLE ? &sL.battle : a == LOBBY_RULE_TIME ? &sL.time : a == LOBBY_RULE_ROLLBACK ? &sL.roll : &sL.delay;
-                int n = rule_count(a), cur = a == LOBBY_RULE_ROLLBACK ? *v / 2 : *v;
+                /* (rollback: 0, 2, 4, 6, 8, then 12 and 16 for long or unsteady lines, 6 Dec 2026) */
+                static const int kRolls[] = {0, 2, 4, 6, 8, 12, 16};
+                int n = rule_count(a), cur = *v;
+                if (a == LOBBY_RULE_ROLLBACK) {
+                    for (cur = 0; cur < n - 1 && kRolls[cur] < *v; cur++) {
+                    }
+                }
                 cur = (cur + b + n) % n;
-                *v = a == LOBBY_RULE_ROLLBACK ? cur * 2 : cur;
+                *v = a == LOBBY_RULE_ROLLBACK ? kRolls[cur] : cur;
             }
             sL.dirty = 1;
             fprintf(stderr, "bt3: lobby: rules %s\n", rules_text());
@@ -2461,7 +2467,7 @@ static void owner_start(int byCode, int port, const char *r) {
     sL.roll = (int)(signed char)r[3];
     sL.delay = (int)(signed char)r[4];
     if (sL.speed < 100 || sL.speed > 150) { sL.speed = 114; }
-    if (sL.roll < 0 || sL.roll > 8) { sL.roll = 8; }
+    if (sL.roll < 0 || sL.roll > 16) { sL.roll = 8; }
     if (sL.delay < 0 || sL.delay > 7) { sL.delay = 0; }
     if (sL.battle < 0) { sL.battle = 0; }
     if (sL.time < 0) { sL.time = 3; }

@@ -535,7 +535,7 @@ static void Tb_LoadChoices(void) {
     if (sTb->delay < -1 || sTb->delay > 6) {
         sTb->delay = -1;
     }
-    if (sTb->roll < 0 || sTb->roll > 8) {
+    if (sTb->roll < 0 || sTb->roll > 16) {
         sTb->roll = 8;
     }
     sTb->roll &= ~1;

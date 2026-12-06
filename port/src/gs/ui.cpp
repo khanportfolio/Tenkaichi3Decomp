@@ -871,6 +871,7 @@ static void quick_status(int state, int &lastState, const char *name) {
 
 static void build_net(void) {
     static char name[17] = "Player", address[64] = "", port[8] = "7000";
+    static const int kRollFrames[] = {0, 2, 4, 6, 8, 12, 16}; // (the Host tab's rollback choices, in frames)
     static int tab, roll = -1, delay = 1, battle = -1, timeLimit = 3, speed = -1;
     static bool useCode = true;       // a lobby with a code (no port forwarding) or on a port
     static char roomCode[8] = "";     // the code to join with
@@ -930,7 +931,8 @@ static void build_net(void) {
                 return f;
             };
             if (ImGui::BeginTabItem("Host", NULL, tabFlags("host"))) {
-                static const char *const kRoll[] = {"Off (wait for each other)", "Up to 2 frames", "Up to 4 frames", "Up to 6 frames", "Up to 8 frames"};
+                static const char *const kRoll[] = {"Off (wait for each other)", "Up to 2 frames", "Up to 4 frames", "Up to 6 frames", "Up to 8 frames",
+                                                    "Up to 12 frames (long or unsteady line)", "Up to 16 frames (long or unsteady line)"};
                 tab = 0;
                 ImGui::Checkbox("Use a code (no port forwarding needed)", &useCode);
                 ImGui::SetItemTooltip("Your lobby gets a short code to tell the others, and the games find each other through a\n"
@@ -941,19 +943,22 @@ static void build_net(void) {
                 ImGui::InputText("Port", port, sizeof(port), ImGuiInputTextFlags_CharsDecimal);
                 ImGui::EndDisabled();
                 if (roll < 0) { // the choices of last time (new names: the first ones' defaults were 4 frames and delay 1)
-                    roll = Port_RollCan() ? Port_Setting("net_rollback2", 8) / 2 : 0;
+                    int saved = Port_RollCan() ? Port_Setting("net_rollback2", 8) : 0;
+                    roll = saved > 8 ? (saved > 12 ? 6 : 5) : saved / 2;
                     delay = Port_Setting("net_delay2", -1) + 1; // 0 = automatic, else the delay + 1
-                    if (roll < 0 || roll > 4) { roll = 4; }
+                    if (roll < 0 || roll > 6) { roll = 4; }
                     if (delay < 0 || delay > 7) { delay = 0; }
                 }
                 ImGui::BeginDisabled(!Port_RollCan());
                 ImGui::SetNextItemWidth(U(260.0f));
-                ImGui::Combo("Rollback", &roll, kRoll, 5);
+                ImGui::Combo("Rollback", &roll, kRoll, 7);
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     ImGui::SetTooltip("With rollback your own moves come out at once and the game corrects itself when the\n"
                                       "other player's buttons arrive. More frames cope with a slower connection and cost\n"
-                                      "more processor time. Off: both games wait for each other every frame.");
+                                      "more processor time. 12 or 16: the picture keeps going through the other player's lag spikes\n"
+                                      "(a connection that drops out now and then), with a small jump when the game corrects itself.\n"
+                                      "Off: both games wait for each other every frame.");
                 }
                 ImGui::SetNextItemWidth(U(260.0f));
                 {
@@ -1139,10 +1144,10 @@ static void build_net(void) {
                         Port_SettingSave("net_speed_host", speed);
                         Port_SettingSave("net_battle", battle);
                         Port_SettingSave("net_time", timeLimit);
-                        Port_SettingSave("net_rollback2", roll * 2);
+                        Port_SettingSave("net_rollback2", kRollFrames[roll]);
                         Port_SettingSave("net_delay2", delay - 1);
                         Port_LobbyCancel();
-                        Port_LobbyCreate(useCode ? 1 : 0, useCode ? 0 : atoi(port), battle, timeLimit, speed, roll * 2, delay); // (the lobby's delay: 0 automatic, else frames + 1, as here)
+                        Port_LobbyCreate(useCode ? 1 : 0, useCode ? 0 : atoi(port), battle, timeLimit, speed, kRollFrames[roll], delay); // (the lobby's delay: 0 automatic, else frames + 1, as here)
                         lobby = true;
                     } else if (byCode) {
                         Port_NetOptions(-1, -1);
