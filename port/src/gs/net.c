@@ -2353,8 +2353,17 @@ static void net_start(int role, const char *host, const char *join) {
     } else if (sMode == 1) {
         uint64_t start = SDL_GetTicksNS(), lastPing = 0, lastCfg = 0;
         int pings = 0;
-        while (SDL_GetTicksNS() - start < 400000000ull) {
-            uint64_t now = SDL_GetTicksNS();
+        /* (6 Dec 2026) Listened for 0.4 s only: on a line of 250 ms each way (0.5 s there and back) no answer came in
+           time, the round trip stayed unknown (-1), the automatic delay took 2 instead of 6 and both games stopped to
+           wait for each other ~25 times in two minutes, about 40 pictures a second (6 by hand: no waits, 55, as at 0
+           ms; test line on the user's Mac). Now: at least 0.4 s, until the first answer (2.5 s at most), then long
+           enough for the other pings' answers (the smallest counts). */
+        for (;;) {
+            uint64_t now = SDL_GetTicksNS(), took = now - start;
+            if (took >= 400000000ull &&
+                (sSetupRtt >= 0 ? took >= 300000000ull + (uint64_t)sSetupRtt * 1250000ull + 50000000ull : took >= 2500000000ull)) {
+                break;
+            }
             if (pings < 12 && now - lastPing >= 25000000ull) {
                 uint32_t ping[3] = {MAGIC, T_PING, now_ms()};
                 send_to_peer(ping, (int)sizeof(ping));
@@ -2369,7 +2378,11 @@ static void net_start(int role, const char *host, const char *join) {
             }
             SDL_Delay(1);
         }
-        if (sAutoDelay) {
+        if (sAutoDelay && sSetupRtt < 0) {
+            /* (6 Dec 2026) no answer in 2.5 s: a very long or very lossy line, not a near one */
+            sDelay = 6;
+            fprintf(stderr, "bt3: net: no answer to the pings in 2.5 s: input delay 6\n");
+        } else if (sAutoDelay) {
             sDelay = auto_delay(sSetupRtt, sRollMax);
         } else if (sSetupRtt >= 0 && getenv("BT3_NET_DELAY") == NULL) {
             /* (5 Dec 2026) A delay chosen by hand that, with the rollback, cannot cover this line: the game stopped
