@@ -473,6 +473,27 @@ s32 PauseMenu_Update(s32 pad, s32 which) {
     gPauseMenuWhich = which;
     menu = PauseMenu_GetMenu(which);
 #ifdef PORT
+    if (which == 1) {
+        /* (7 Dec 2026, the user: after an online match "Fight Again" and "Return to Character Select" did nothing)
+           Online the menu at the end of a battle is both players'. The game gives it to the winner's controller
+           alone (BtlSeq_SetResultPad), so the other player saw it and nothing they pressed counted. Now the player
+           who presses one of its buttons (up, down, Cross) takes it from that blank on; when both do in the same
+           blank, the host's (1P, pad 0) counts. Every copy (the spectators' too) chooses from the same buttons of the
+           same blank, so they agree. Not while a box of it is open: that box is the one who opened it's. The title
+           (1P / 2P) and, in a lobby's match, the entries (the owner's "Back to the Lobby") follow the player. */
+        extern int Port_NetActive(void);
+        extern void BtlPause_SetPad(s32 pad); /* battle/hud_e.h */
+        const u32 keys = PADG_UP | PADG_DOWN | PADG_CROSS;
+
+        if (Port_NetActive() && menu->open < 0 && menu->state == BTL_MENU_STATE_ACTIVE) {
+            if (gPad[0].gamePressed & keys) {
+                pad = 0;
+            } else if (gPad[1].gamePressed & keys) {
+                pad = 1;
+            }
+            BtlPause_SetPad(pad);
+        }
+    }
     PauseMenu_PortLobbyPick(menu, pad);
 #endif
     BtlMenu_SetScript(BtlObj_Get(BattleSide_GetObjId(pad))->skillText);

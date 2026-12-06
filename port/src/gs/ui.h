@@ -85,6 +85,8 @@ extern int gPortChatTyping;    /* a line of the online chat is being typed: the 
 int Ui_Init(SDL_Window *window, SDL_GPUDevice *device, void *gl_context, const char *gpu_name); /* device: the SDL GPU back end; NULL and a GL context: the OpenGL one */
 void Ui_DrawGL(void); /* the OpenGL back end: draws this frame's window with the context current */
 int Ui_Event(const SDL_Event *ev); /* 1 = the window used the event */
+int Ui_MouseTaken(void); /* the mouse buttons (SDL_BUTTON_MASK bits) pressed on a corner window over the game (the meter, MIC /
+                            SPEAKER) and still held: not the game's (gs_input.c leaves them out of a fight's buttons) */
 int GsDraw_FrameSkip(void);       /* gs_draw.c */
 void GsDraw_FrameSkipSet(int on);
 void GsGpu_Vsync(int on); /* gs_gpu.c */

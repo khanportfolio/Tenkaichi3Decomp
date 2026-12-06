@@ -1188,7 +1188,8 @@ int Port_PadRead(int socket, unsigned char *data) {
 #undef HELD
         {   /* the mouse buttons (sMouse), in a fight only */
             extern void *BtlChar_FindByObjId(int objId);
-            SDL_MouseButtonFlags mb = SDL_GetMouseState(NULL, NULL);
+            /* (a click on the meter's X or on MIC / SPEAKER over the fight is the window's, not Triangle's: ui.cpp) */
+            SDL_MouseButtonFlags mb = SDL_GetMouseState(NULL, NULL) & ~(SDL_MouseButtonFlags)Ui_MouseTaken();
             if (socket == 0) { /* the wheel's punches (sWheelQueue) */
                 static Uint64 pressUntil, gapUntil;
                 Uint64 now = SDL_GetTicks();

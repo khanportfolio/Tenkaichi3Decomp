@@ -2733,7 +2733,7 @@ static void roll_tick(unsigned tick) {
            so that the other player's input has that much more time to arrive: when the line has a short drop-out
            the game runs a little slower for a moment instead of stopping. The other copy then sees itself ahead
            (sTheirAhead) and slows as well. Only with rollback of 6 or more; on a line the delay suits the
-           guesses never come that near (auto_delay keeps them at 4 or under). BT3_NET_NOEASE=1: not done. */
+           guesses never come that near (auto_delay keeps them at 2 or under since 7 Dec). BT3_NET_NOEASE=1: not done. */
         if (sRollMax >= 6 && tick < sHave[other] + (uint32_t)sRollMax && sHave[other] + (uint32_t)sRollMax - tick <= 2) {
             static int noEase = -1;
             if (noEase < 0) {

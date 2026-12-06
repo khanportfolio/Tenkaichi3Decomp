@@ -31,6 +31,7 @@
 #define PRESET_NORMAL_TEXPACK 1 /* HD textures on */
 
 static int sMeter = -1; // the meter (frame rate, connection): -1 not read yet
+static int sMeterSmall = -1; // its X folded it into a small button (meter_draw): -1 not read yet
 static bool meter_on(void);
 static int sGL; // 1: the OpenGL back end draws the window (ImGui's OpenGL3 backend, no SDL GPU device)
 static char sGpuName[256];
@@ -1263,6 +1264,46 @@ static int chat_event(const SDL_Event *ev) {
 // was last moved or clicked; a key or a controller button puts it out of use (0) and the pointer goes again
 static Uint64 sMouseSeen;
 
+// (7 Dec 2026, the user: MIC OFF / SPEAKER OFF of an online match could not be clicked, and the meter wants an X to
+// put it away) Over the game, without the settings window, the corner windows with buttons (the meter, its small
+// button, the mic badge) get the mouse: its moves, and a click that lands on one of them, which then is not the game's
+// (a fight's left click is Triangle: gs_input.c leaves the buttons of Ui_MouseTaken out). Anywhere else a click is the
+// game's as before.
+static bool sCornerMouse;         // this frame drew one of them
+static SDL_AtomicInt sMouseTaken; // SDL_BUTTON_MASK bits: pressed on one of them, not let go yet
+
+extern "C" int Ui_MouseTaken(void) {
+    return SDL_GetAtomicInt(&sMouseTaken);
+}
+
+static int corner_mouse_event(const SDL_Event *ev) {
+    if (ev->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        int bit = (int)SDL_BUTTON_MASK(ev->button.button), taken = SDL_GetAtomicInt(&sMouseTaken);
+        ImGui_ImplSDL3_ProcessEvent(ev); // (always: a press the windows saw is let go there even when they have gone)
+        SDL_SetAtomicInt(&sMouseTaken, taken & ~bit);
+        return (taken & bit) != 0;
+    }
+    if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { // (a press whose letting go went elsewhere, the settings window: forgotten)
+        SDL_SetAtomicInt(&sMouseTaken, SDL_GetAtomicInt(&sMouseTaken) & ~(int)SDL_BUTTON_MASK(ev->button.button));
+    }
+    if (!sCornerMouse) {
+        return 0;
+    }
+    if (ev->type == SDL_EVENT_MOUSE_MOTION) {
+        ImGui_ImplSDL3_ProcessEvent(ev);
+        return 0;
+    }
+    if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        bool over = ImGui::GetIO().WantCaptureMouse; // (the last frame's: the pointer over one of them)
+        if (over) {
+            ImGui_ImplSDL3_ProcessEvent(ev);
+            SDL_SetAtomicInt(&sMouseTaken, SDL_GetAtomicInt(&sMouseTaken) | (int)SDL_BUTTON_MASK(ev->button.button));
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int Ui_Event(const SDL_Event *ev) {
     if (ev->type == SDL_EVENT_MOUSE_MOTION || ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type == SDL_EVENT_MOUSE_WHEEL) {
         sMouseSeen = SDL_GetTicks();
@@ -1302,6 +1343,9 @@ int Ui_Event(const SDL_Event *ev) {
                 return 1;
             }
         }
+    }
+    if (!sOpen && !sQuit && !sChat && corner_mouse_event(ev)) { // the meter's X, MIC / SPEAKER (above)
+        return 1;
     }
     if (!sOpen && !sQuit && !sChat && PortInput_TboEvent(ev)) { // typed on a keypad of Tenkaichi Budokai Online
         return 1;
@@ -1620,6 +1664,10 @@ static void video_tab(PortVideo &v) {
         if (ImGui::Checkbox("Show frame rate, and the connection in an online match", &on)) {
             sMeter = on;
             Port_SettingSave("meter", sMeter);
+            if (on) { // (shown in full again, not as the small button its X left: meter_draw)
+                sMeterSmall = 0;
+                Port_SettingSave("meter_small", 0);
+            }
             Port_SettingsWrite();
         }
     }
@@ -3011,35 +3059,118 @@ static void meter_count(void) { // once per frame shown
     }
 }
 
-static void meter_draw(void) {
-    int n[10];
+/* (7 Dec 2026, the user: the meter covers the fighters) An X at its top right folds it into a small button in the same
+   corner (three bars, coloured by the connection), which unfolds it again. Kept in the settings (meter_small). */
+static bool meter_small(void) {
+    if (sMeterSmall < 0) {
+        sMeterSmall = Port_Setting("meter_small", 0) != 0;
+    }
+    return sMeterSmall != 0;
+}
+static void meter_small_set(bool on) {
+    sMeterSmall = on ? 1 : 0;
+    Port_SettingSave("meter_small", sMeterSmall);
+    Port_SettingsWrite();
+}
+
+static const ImGuiWindowFlags kMeterFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings;
+
+// The folded meter: one small button. Its bars are green, yellow or red by the connection in an online match (the ping,
+// and whether this copy waited for the other's input in the last second), grey without one.
+static void meter_small_draw(bool net, const int *n) {
     ImGui::SetNextWindowPos(ImVec2(U(8.0f), U(8.0f)), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.6f);
-    if (ImGui::Begin("##meter", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
-                                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(4.0f), U(4.0f)));
+    if (ImGui::Begin("##meter_small", NULL, kMeterFlags)) {
+        float s = ImGui::GetFontSize() * 1.25f;
+        bool click = ImGui::InvisibleButton("##meter_show", ImVec2(s, s));
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        if (ImGui::IsItemHovered()) {
+            dl->AddRectFilled(a, b, ImGui::GetColorU32(ImGuiCol_ButtonHovered), s * 0.15f);
+        }
+        ImU32 col = IM_COL32(200, 200, 200, 255);
+        if (net && n[0] >= 0) {
+            col = n[3] > 0 || n[0] > 150 ? IM_COL32(235, 80, 70, 255) : n[0] > 80 ? IM_COL32(240, 200, 60, 255) : IM_COL32(90, 210, 110, 255);
+        }
+        float bw = s * 0.17f, gap = s * 0.09f, x0 = a.x + (s - 3.0f * bw - 2.0f * gap) * 0.5f, base = b.y - s * 0.15f;
+        for (int i = 0; i < 3; i++) {
+            float x = x0 + (float)i * (bw + gap), h = s * (0.3f + 0.2f * (float)i);
+            dl->AddRectFilled(ImVec2(x, base - h), ImVec2(x + bw, base), col, bw * 0.25f);
+        }
+        ImGui::SetItemTooltip("Show the meter (frame rate, ping, rollbacks)");
+        if (click) {
+            meter_small_set(false);
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+static void meter_draw(void) {
+    int n[10] = {0};
+    bool net = Port_NetStats(n) != 0;
+    if (meter_small()) {
+        meter_small_draw(net, n);
+        return;
+    }
+    ImGui::SetNextWindowPos(ImVec2(U(8.0f), U(8.0f)), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    if (ImGui::Begin("##meter", NULL, kMeterFlags)) {
+        float left = ImGui::GetWindowPos().x, right = 0.0f; // (the widest line's end, from the window's left edge)
+        auto line_end = [&]() { right = ImMax(right, ImGui::GetItemRectMax().x - left); };
+        ImVec2 top = ImGui::GetCursorPos();
         // a fight shows 30 frames a second and the menus 60, as on the console; the speed is what should stay at 100%
         ImGui::Text("%.0f fps   speed %.0f%%", sFps, sSpeed);
-        if (Port_NetStats(n)) {
+        float first = ImGui::GetItemRectMax().x - left;
+        if (net) {
             if (n[0] >= 0) {
                 ImGui::Text("ping %d ms%s", n[0], Port_LobbyRelayed() ? " (relay)" : "");
             } else {
                 ImGui::TextUnformatted("ping ...");
             }
+            line_end();
             if (n[5] > 0) {
                 ImGui::Text("rollbacks %d/s, %.1f frames", n[1], (float)n[2] / 10.0f);
             } else {
                 ImGui::TextUnformatted("rollback off");
             }
+            line_end();
             ImGui::Text("waited %d ms/s (%d times)", n[4], n[3]);
+            line_end();
             if (n[8] == 1) { // gs/net.c wait_end: input packets came, without the frame this copy needed
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "  the other player's game is behind");
+                line_end();
             } else if (n[8] == 2) { // nothing came for most of the wait
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "  nothing arrived from the other player");
+                line_end();
             }
             ImGui::Text("delay %d%s, rollback up to %d", n[6], n[7] ? " (auto)" : "", n[5]);
+            line_end();
             if (n[9] != 0) { // the desync check found the two games apart (the match goes on)
                 ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "desync since frame %d", n[9]);
+                line_end();
             }
+        }
+        // the X: on the first line, at the right edge of the widest one (or just after the first when it is the widest)
+        float s = ImGui::GetFontSize();
+        float x = ImMax(right, first + ImGui::GetStyle().ItemSpacing.x * 2.0f + s) - s;
+        ImGui::SetCursorPos(ImVec2(x, top.y));
+        bool click = ImGui::InvisibleButton("##meter_hide", ImVec2(s, s));
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        bool hover = ImGui::IsItemHovered();
+        if (hover) {
+            dl->AddRectFilled(a, b, IM_COL32(190, 50, 50, 230), s * 0.2f);
+        }
+        float m = s * 0.27f, t = ImMax(1.0f, s * 0.11f);
+        ImU32 col = hover ? IM_COL32(255, 255, 255, 255) : IM_COL32(220, 220, 220, 210);
+        dl->AddLine(ImVec2(a.x + m, a.y + m), ImVec2(b.x - m, b.y - m), col, t);
+        dl->AddLine(ImVec2(b.x - m, a.y + m), ImVec2(a.x + m, b.y - m), col, t);
+        ImGui::SetItemTooltip("Hide the meter (a small button stays in this corner to bring it back)");
+        if (click) {
+            meter_small_set(true);
         }
     }
     ImGui::End();
@@ -3696,6 +3827,7 @@ static bool frame_build(void) {
     bool upd = updLine[0] != '\0';
     UiA11y_Frame(sReady && sOpen && !sQuit, !sQuit); // (the screen reader in the windows: ui_a11y.cpp)
     if (!sReady || (!sOpen && !sQuit && !notice && !overlay && !meter && !names && !bars && !chat && !banner && !saving && !watched && !upd && !mods && !sMovieShow && !story)) {
+        sCornerMouse = false;
         return false;
     }
     if (sPadHold && sCapKind != 2) { // a binding was taken: the controller works the window again once nothing is held
@@ -3769,6 +3901,8 @@ static bool frame_build(void) {
     if (lobbyPage) {
         gPortLobbyPageShown--;
     }
+    // the mouse goes to the corner windows with buttons when one is drawn (corner_mouse_event)
+    sCornerMouse = meter || (PortVoice_Shown() && !lobbyPage);
     if (PortVoice_Shown() && !lobbyPage) { // the mic badge, top right, in an online match; Ctrl+M turns the mic on and off
         if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_M, false)) {
             PortVoice_MicSet(PortVoice_Mode() == VOICE_OFF);
@@ -3784,11 +3918,15 @@ static bool frame_build(void) {
                                                    : mode == VOICE_ON ? ImVec4(0.1f, 0.55f, 0.2f, 1)
                                                    : mode == VOICE_PTT ? ImVec4(0.55f, 0.45f, 0.1f, 1)
                                                                        : ImVec4(0.55f, 0.12f, 0.12f, 1));
+            // (7 Dec 2026, the user: the two toggle with a click) a click: on / off (push to talk goes off); a right
+            // click: push to talk
             if (ImGui::Button(mode == VOICE_ON ? "MIC ON" : mode == VOICE_PTT ? "MIC: HOLD V" : "MIC OFF")) {
-                PortVoice_ModeSet((mode + 1) % 3); // (On, Push to talk, Off)
+                PortVoice_MicSet(mode == VOICE_OFF);
+            } else if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                PortVoice_ModeSet(mode == VOICE_PTT ? VOICE_OFF : VOICE_PTT);
             }
             ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("Your microphone: On, Push to talk (hold V) or Off; a click goes to the next. Ctrl+M: On / Off.");
+            ImGui::SetItemTooltip("Your microphone: a click turns it on or off; a right click: push to talk (hold V). Ctrl+M: on / off.");
             bool spk = PortVoice_SpeakerOn() != 0;
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button, spk ? ImVec4(0.1f, 0.4f, 0.6f, 1) : ImVec4(0.55f, 0.12f, 0.12f, 1));
