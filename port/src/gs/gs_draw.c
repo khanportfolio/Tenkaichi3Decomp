@@ -3471,6 +3471,17 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+#ifdef __APPLE__
+    /* (6 Dec 2026) A Mac's window has the screen's real pixels (Retina). Without it macOS gives the window one pixel
+       per point: on the MacBook Air M4 (2560 x 1664, set to look like 1024 x 666) the game's 2048 x 1792 picture
+       (4x) was shrunk to 1024 x 576 in one step, which skips pixels (jagged edges), and macOS then stretched that
+       2.5 times to the screen (blocky): the picture looked worse than on a Windows laptop at the same settings.
+       Now 2048 x 1152 of the window's 2048 x 1332 pixels. The pointer (ui.cpp, SDL_GetWindowPixelDensity) and the
+       overlay (imgui's framebuffer scale) already count in both. Setting retina (1), BT3_RETINA=0/1. */
+    if ((getenv("BT3_RETINA") != NULL ? atoi(getenv("BT3_RETINA")) : Port_Setting("retina", 1)) != 0) {
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+    }
+#endif
     if (opengl) {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
     }

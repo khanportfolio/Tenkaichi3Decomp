@@ -2074,6 +2074,16 @@ static void vk_frame_end(void) {
     sEndT[2] = gpu_now();
     acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, sWindow, &swap, &sw, &sh);
     sEndT[3] = gpu_now();
+    if (acquired && swap != NULL) { /* (the window's real pixels, when they change: on a Mac's Retina screen twice its size) */
+        static Uint32 lastW, lastH;
+        if (sw != lastW || sh != lastH) {
+            int pw = 0, ph = 0;
+            SDL_GetWindowSize(sWindow, &pw, &ph);
+            fprintf(stderr, "bt3: the picture goes to %u x %u pixels (the window is %d x %d points, density %.2f)\n", sw, sh, pw, ph,
+                    SDL_GetWindowPixelDensity(sWindow));
+            lastW = sw, lastH = sh;
+        }
+    }
     if (acquired && swap != NULL && best >= 0 && gsTargets[best].cleared) {
         SDL_GPUBlitInfo bl;
         SDL_zero(bl);
