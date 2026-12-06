@@ -299,12 +299,21 @@ static int line_blanks(int rttMs) {
     int blankUs = 16683 * 1000 / Port_NetSpeedMilli(); /* (a blank is shorter at 120%) */
     return (rttMs * 1000 / 2 + blankUs - 1) / blankUs + 1;  /* ceil(one way in blanks) + 1 */
 }
+/* (7 Dec 2026) 2 blanks on guesses at most, not 4: the user's Windows match at 106 ms (114%) got delay 1, so the game
+   ran ~4 blanks on guesses and went back 4 blanks at nearly every change of the other player's buttons. A going back
+   runs those blanks' game again; on the i5-9300H laptop (already processor-bound at 4x) that cost 10-20 fps, and the
+   little room left for the line's jitter (8 - 4 blanks) gave 128 waits in one match. The M4 has the speed to spare,
+   which is why the Mac stayed smooth. Now 106 ms gets delay 3 (44 ms at 114%), 174 ms delay 5. */
+#define AUTO_GUESS_BLANKS 2
 static int auto_delay(int rttMs, int roll) {
-    int delay;
+    int delay, guess = AUTO_GUESS_BLANKS;
+    if (getenv("BT3_NET_GUESS") != NULL) { /* testing: blanks on guesses the automatic delay aims at */
+        guess = atoi(getenv("BT3_NET_GUESS"));
+    }
     if (rttMs < 0) {
         return 2;
     }
-    delay = line_blanks(rttMs) - (roll < 4 ? roll : 4);
+    delay = line_blanks(rttMs) - (roll < guess ? roll : guess);
     return delay < 1 ? 1 : delay > 6 ? 6 : delay;
 }
 
