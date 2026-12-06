@@ -101,6 +101,100 @@ static SDL_GPUShader *shader(const unsigned char *code, size_t size, SDL_GPUShad
 
 static void pipelines_preload(void);
 
+/* (6 Dec 2026) Render targets fitted to the picture. A target was GS_W x GS_H GS pixels (1024 x 1024, the GS's
+   whole address range) times SCALE, for a picture of 512 x 448 in its corner: at 5x every image 5120 x 5120, nine
+   of them in a fight, each render pass loading and storing all of it, and the copies, mipmaps and clears made of
+   all of it. On the user's MacBook Air M4 (a tile-based GPU, memory shared with the processor) 5x and 6x could not
+   hold 60 pictures a second, 4x could. Now 640 x 512 (the picture with the margin the grade already keeps,
+   GRADE_W x GRADE_H): a third of the texels. Everything that maps GS pixels to a target's texels or texture
+   coordinates uses gsTgW / gsTgH (gs_draw.h); GS vertices are scaled at upload (gs.vert maps 0..1024), the vertex
+   programs take the size in Vu0Uniform.target. What the game draws beyond it is cut off: fit_check reports it
+   (every 30th frame; BT3_GS_VERBOSE: how far the frame's draws reach). The setting gpu_fit (1 on a Mac, 0
+   elsewhere for now) or BT3_GPU_FIT=0 / 1 / <w>x<h> (GS pixels, 512 x 448 at least). */
+static void fit_pick(void) {
+    extern int Port_Setting(const char *name, int def);
+    const char *e = getenv("BT3_GPU_FIT");
+#ifdef __APPLE__
+    int on = Port_Setting("gpu_fit", 1), w = 640, h = 512;
+#else
+    int on = Port_Setting("gpu_fit", 0), w = 640, h = 512;
+#endif
+    if (e != NULL) {
+        on = atoi(e) != 0;
+        if (strchr(e, 'x') != NULL && sscanf(e, "%dx%d", &w, &h) != 2) {
+            w = 640, h = 512;
+        }
+    }
+    if (!on) {
+        w = GS_W, h = GS_H;
+    }
+    w = w < 512 ? 512 : w > GS_W ? GS_W : w; /* (the picture, the screenshots and the cross-fade's copy read 512 x 448) */
+    h = h < 448 ? 448 : h > GS_H ? GS_H : h;
+    gsTgW = w;
+    gsTgH = h;
+    fprintf(stderr, "bt3: render targets %d x %d GS pixels%s\n", w, h, w == GS_W && h == GS_H ? " (the whole buffer)" : " (fitted to the picture)");
+}
+
+/* A scissor rectangle (texels) held inside the target's images. */
+static SDL_Rect tg_clip(int x, int y, int w, int h) {
+    int W = gsTgW * SCALE, H = gsTgH * SCALE, x1 = x + w, y1 = y + h;
+    SDL_Rect r;
+    x = x < 0 ? 0 : x > W ? W : x;
+    y = y < 0 ? 0 : y > H ? H : y;
+    x1 = x1 < x ? x : x1 > W ? W : x1;
+    y1 = y1 < y ? y : y1 > H ? H : y1;
+    r.x = x, r.y = y, r.w = x1 - x, r.h = y1 - y;
+    return r;
+}
+
+/* How far this frame's draws reach (their scissor, and for GS vertices their box inside it), against the targets'
+   size: every 30th frame. Draws beyond a fitted target are cut off; reported once (and with BT3_GS_VERBOSE, each
+   time: the frame's reach). */
+static void fit_check(void) {
+    static int warned;
+    int W = gsTgW * SCALE, H = gsTgH * SCALE, mx = 0, my = 0, verbose = getenv("BT3_GS_VERBOSE") != NULL;
+    unsigned beyond = 0;
+    uint32_t n, j;
+    if (gGsFrame % 30 != 0 || (!verbose && (warned || (gsTgW == GS_W && gsTgH == GS_H)))) {
+        return;
+    }
+    for (n = 0; n < gsDrawCount; n++) {
+        const GsDraw *d = &gsDraws[n];
+        int x1 = d->scissor[0] + d->scissor[2], y1 = d->scissor[1] + d->scissor[3];
+        if (d->native || d->scissor[2] <= 0 || d->scissor[3] <= 0) {
+            continue;
+        }
+        if (!d->vu && d->count > 0) { /* (texels: a GS vertex times SCALE, a work buffer's at 1x already divided) */
+            float bx = -1e9f, by = -1e9f;
+            for (j = 0; j < d->count; j++) {
+                const Vtx *v = &gsVerts[d->first + j];
+                if (v->x > bx) { bx = v->x; }
+                if (v->y > by) { by = v->y; }
+            }
+            if (bx > -1e6f && bx < 1e6f && by > -1e6f && by < 1e6f) {
+                int cx = (int)ceilf(bx * (float)SCALE), cy = (int)ceilf(by * (float)SCALE);
+                x1 = cx < x1 ? cx : x1;
+                y1 = cy < y1 ? cy : y1;
+            }
+        }
+        mx = x1 > mx ? x1 : mx;
+        my = y1 > my ? y1 : my;
+        if (x1 > W || y1 > H) {
+            beyond++;
+        }
+    }
+    if (verbose) {
+        fprintf(stderr, "gpu: frame %u: draws reach %d x %d GS pixels, the targets are %d x %d (%u draws beyond)\n", gGsFrame,
+                (mx + SCALE - 1) / SCALE, (my + SCALE - 1) / SCALE, gsTgW, gsTgH, beyond);
+    }
+    if (beyond != 0 && !warned && (gsTgW != GS_W || gsTgH != GS_H)) {
+        warned = 1;
+        fprintf(stderr, "bt3: frame %u: %u draws reach beyond the render targets (%d x %d GS pixels, they reach %d x %d): "
+                "cut off (gpu_fit=0 or BT3_GPU_FIT=0: the whole buffer)\n", gGsFrame, beyond, gsTgW, gsTgH,
+                (mx + SCALE - 1) / SCALE, (my + SCALE - 1) / SCALE);
+    }
+}
+
 /* The two helper textures of the alpha bytes, as large as a render target. */
 static void copies_create(void) {
     SDL_GPUTextureCreateInfo ci;
@@ -108,8 +202,8 @@ static void copies_create(void) {
     ci.type = SDL_GPU_TEXTURETYPE_2D;
     ci.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
     ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    ci.width = GS_W * SCALE;
-    ci.height = GS_H * SCALE;
+    ci.width = gsTgW * SCALE;
+    ci.height = gsTgH * SCALE;
     ci.layer_count_or_depth = 1;
     ci.num_levels = 1;
     sAuxCopy = SDL_CreateGPUTexture(sDev, &ci);
@@ -134,8 +228,8 @@ static void target_make(SDL_GPUTexture **col, SDL_GPUTexture **aux, SDL_GPUTextu
     ci.type = SDL_GPU_TEXTURETYPE_2D;
     ci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    ci.width = GS_W * SCALE;
-    ci.height = GS_H * SCALE;
+    ci.width = gsTgW * SCALE;
+    ci.height = gsTgH * SCALE;
     ci.layer_count_or_depth = 1;
     ci.num_levels = 1;
     *col = SDL_CreateGPUTexture(sDev, &ci);
@@ -887,6 +981,7 @@ static int vk_init(void) {
         cd.blend_state.enable_blend = true;
     }
     sDclutFs = shader(SHADER_CODE(kDclutFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+    fit_pick(); /* (before the first target or copy is made) */
     copies_create();
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     {   /* the graphics card's name, for F1 > Video */
@@ -991,7 +1086,7 @@ static int clear_draw(const GsDraw *d, float *depth) {
    picture of 1024 x 896. 0 = no pass reads it: then the whole buffer, as before (BT3_AUX_COPY_WHOLE=1: always). */
 static int aux_region(uint32_t k, int *rx, int *ry, int *rw, int *rh) {
     static int whole = -1;
-    int W = GS_W * SCALE, H = GS_H * SCALE, m = 8 + 2 * SCALE, x0 = W, y0 = H, x1 = 0, y1 = 0, any = 0;
+    int W = gsTgW * SCALE, H = gsTgH * SCALE, m = 8 + 2 * SCALE, x0 = W, y0 = H, x1 = 0, y1 = 0, any = 0;
     uint32_t i;
 
     if (whole < 0) { whole = getenv("BT3_AUX_COPY_WHOLE") != NULL; }
@@ -1033,7 +1128,7 @@ static int16_t sAuxNeed[MAX_DRAWS][4];
 static uint8_t sAuxBegan[MAX_TARGETS]; /* the previous frame of the buffer began with the clear */
 static int aux_plan_on(void) { static int on = -1; if (on < 0) { on = getenv("BT3_AUX_ALL") == NULL; } return on; }
 static void aux_plan(void) {
-    int W = GS_W * SCALE, H = GS_H * SCALE, u[MAX_TARGETS][4], first[MAX_TARGETS], t;
+    int W = gsTgW * SCALE, H = gsTgH * SCALE, u[MAX_TARGETS][4], first[MAX_TARGETS], t;
     float z;
     uint32_t i;
 
@@ -1274,7 +1369,18 @@ static void vk_frame_end(void) {
         SDL_GPUTransferBufferLocation src;
         SDL_GPUBufferRegion dst;
         void *p = SDL_MapGPUTransferBuffer(sDev, sVxfer, true);
-        memcpy(p, gsVerts, gsVertCount * sizeof(Vtx));
+        if (gsTgW != GS_W || gsTgH != GS_H) { /* (fitted targets: gs.vert maps 0..1024 onto the target, fit_pick) */
+            Vtx *o = (Vtx *)p;
+            float kx = (float)GS_W / (float)gsTgW, ky = (float)GS_H / (float)gsTgH;
+            uint32_t k;
+            for (k = 0; k < gsVertCount; k++) {
+                o[k] = gsVerts[k];
+                o[k].x *= kx;
+                o[k].y *= ky;
+            }
+        } else {
+            memcpy(p, gsVerts, gsVertCount * sizeof(Vtx));
+        }
         SDL_UnmapGPUTransferBuffer(sDev, sVxfer);
         src.transfer_buffer = sVxfer;
         src.offset = 0;
@@ -1405,6 +1511,7 @@ static void vk_frame_end(void) {
     gGsFbUploads = 0;
     sEndT[1] = gpu_now();
     /* replay the frame */
+    fit_check();
     lastPipe = lastUni = lastSampler = -1;
     if (aux_plan_on()) {
         aux_plan();
@@ -1426,11 +1533,11 @@ static void vk_frame_end(void) {
             cur = -1;
             SDL_zero(bl);
             bl.source.texture = sFbTex[d->native - 100];
-            bl.source.w = GS_W;
-            bl.source.h = GS_H;
+            bl.source.w = gsTgW; /* (the part of the GS's picture the target holds) */
+            bl.source.h = gsTgH;
             bl.destination.texture = sTgCol[d->target];
-            bl.destination.w = GS_W * SCALE;
-            bl.destination.h = GS_H * SCALE;
+            bl.destination.w = gsTgW * SCALE;
+            bl.destination.h = gsTgH * SCALE;
             bl.load_op = SDL_GPU_LOADOP_DONT_CARE;
             bl.filter = SDL_GPU_FILTER_LINEAR;
             if (sFbTex[d->native - 100] != NULL) {
@@ -1488,7 +1595,7 @@ static void vk_frame_end(void) {
                     from.y = to.y = (Uint32)ry;
                     SDL_CopyGPUTextureToTexture(cp, &from, &to, (Uint32)rw, (Uint32)rh, 1, false);
                 } else {
-                    SDL_CopyGPUTextureToTexture(cp, &from, &to, GS_W * SCALE, GS_H * SCALE, 1, false);
+                    SDL_CopyGPUTextureToTexture(cp, &from, &to, gsTgW * SCALE, gsTgH * SCALE, 1, false);
                 }
             }
             SDL_EndGPUCopyPass(cp);
@@ -1526,6 +1633,7 @@ static void vk_frame_end(void) {
             fs[2].sampler = sSamplers[6];
             SDL_BindGPUFragmentSamplers(pass, 0, fs, 3);
             SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
+            sc = tg_clip(sc.x, sc.y, sc.w, sc.h);
             SDL_SetGPUScissor(pass, &sc);
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
             SDL_EndGPURenderPass(pass);
@@ -1539,7 +1647,7 @@ static void vk_frame_end(void) {
             }
             cur = -1;
             if (sGradePipe != NULL && gsTargets[d->target].cleared) {
-                Uint32 w = GS_W * SCALE, h = GS_H * SCALE;
+                Uint32 w = gsTgW * SCALE, h = gsTgH * SCALE;
                 if (sGradeCopy == NULL || sGradeW != w || sGradeH != h) {
                     SDL_GPUTextureCreateInfo tci;
                     Uint32 m = w > h ? w : h;
@@ -1600,7 +1708,7 @@ static void vk_frame_end(void) {
                         SDL_GPUTextureSamplerBinding bs;
                         SDL_FColor k;
                         /* a level where the picture (512 x 448 GS pixels of the 1024 x 1024 buffer) is ~8 texels across */
-                        float lod[4] = {6.0f, 512.0f / (float)GS_W, 448.0f / (float)GS_H, 0.0f};
+                        float lod[4] = {6.0f, 512.0f / (float)gsTgW, 448.0f / (float)gsTgH, 0.0f};
                         for (Uint32 sc3 = SCALE; sc3 > 1; sc3 >>= 1) { lod[0] += 1.0f; }
                         SDL_zero(bt);
                         bt.texture = sBalance;
@@ -1662,6 +1770,8 @@ static void vk_frame_end(void) {
                     memcpy(params, d->misc, sizeof(float) * 4);
                     memcpy(params + 4, d->rect, sizeof(float) * 4);
                     memcpy(params + 8, d->orig, sizeof(float) * 4);
+                    params[9] *= (float)GS_W / (float)gsTgW; /* (the ambient shadows' radius: uv of a 1024 x 1024 copy, gs_draw.c) */
+                    params[10] *= (float)GS_H / (float)gsTgH;
                     params[12] = d->blendc;                  /* (the depth buffer's maximum / 65536) */
                     params[13] = (float)d->mode[0] / 100.0f; /* balance */
                     params[14] = (float)d->mode[1] / 100.0f; /* energy light */
@@ -1686,14 +1796,15 @@ static void vk_frame_end(void) {
                             z[5] = gsGradeFx[0];
                             z[6] = b0;
                             z[7] = gsGradeFx[2];
-                            z[8] = gsGradeFx[3] * 512.0f / (float)GS_W; /* (the sun in the buffer's uv) */
-                            z[9] = gsGradeFx[4] * 448.0f / (float)GS_H;
-                            z[10] = 512.0f / (float)GS_W;
-                            z[11] = 448.0f / (float)GS_H;
+                            z[8] = gsGradeFx[3] * 512.0f / (float)gsTgW; /* (the sun in the buffer's uv) */
+                            z[9] = gsGradeFx[4] * 448.0f / (float)gsTgH;
+                            z[10] = 512.0f / (float)gsTgW;
+                            z[11] = 448.0f / (float)gsTgH;
                             z[12] = gsGradeFx[5]; z[13] = gsGradeFx[6]; z[14] = gsGradeFx[7]; z[15] = 0.0f;
                         } else {
                             memset(z + 8, 0, sizeof(float) * 8);
                         }
+                        z[15] = (float)SCALE; /* (texels a GS pixel: where the energy lights are, grade.frag) */
                     }
                     SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
                     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -1726,15 +1837,15 @@ static void vk_frame_end(void) {
             fs.sampler = sSamplers[6]; /* nearest, clamped */
             SDL_BindGPUFragmentSamplers(pass, 0, &fs, 1);
             extern int Port_PageAspectMilli(void); /* plat_stub.c: the shape of the page shown now */
-            params[0] = 1333.333f / (float)Port_PageAspectMilli() / (float)GS_W; /* one PS2 pixel across, as wide as at 4:3 (outline.frag) */
-            params[1] = 1.0f / (float)GS_H;
+            params[0] = 1333.333f / (float)Port_PageAspectMilli() / (float)gsTgW; /* one PS2 pixel across, as wide as at 4:3 (outline.frag) */
+            params[1] = 1.0f / (float)gsTgH;
             params[2] = 100.0f / 255.0f; /* the dark rectangle's 0x64 */
             {   static int dbg = -1; /* (read once: this runs for every such draw) */
                 if (dbg < 0) { dbg = getenv("BT3_FX_DEBUG") != NULL; }
                 params[3] = dbg ? 1.0f : 0.0f;
             }
             SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
-            sc = (SDL_Rect){ d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3] };
+            sc = tg_clip(d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3]);
             SDL_SetGPUScissor(pass, &sc);
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
             SDL_EndGPURenderPass(pass);
@@ -1869,7 +1980,7 @@ static void vk_frame_end(void) {
             lastBlend = d->blendc;
         }
         if (!haveScissor || memcmp(d->scissor, lastScissor, sizeof(d->scissor)) != 0) {
-            SDL_Rect r = { d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3] };
+            SDL_Rect r = tg_clip(d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3]);
             SDL_SetGPUScissor(pass, &r);
             memcpy(lastScissor, d->scissor, sizeof(lastScissor));
             haveScissor = 1;
@@ -1898,12 +2009,14 @@ static void vk_frame_end(void) {
             out[1] = (SDL_Rect){ sx0, r[3], sx1 - sx0, sy1 - r[3] };
             out[2] = (SDL_Rect){ sx0, r[1], r[0] - sx0, r[3] - r[1] };
             out[3] = (SDL_Rect){ r[2], r[1], sx1 - r[2], r[3] - r[1] };
+            in = tg_clip(in.x, in.y, in.w, in.h);
             SDL_SetGPUScissor(pass, &in);
             SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
             lastPipe = pipe_no_aux(pipe);
             SDL_BindGPUGraphicsPipeline(pass, sPipes[lastPipe].p);
             for (b = 0; b < 4; b++) {
                 if (out[b].w > 0 && out[b].h > 0) {
+                    out[b] = tg_clip(out[b].x, out[b].y, out[b].w, out[b].h);
                     SDL_SetGPUScissor(pass, &out[b]);
                     SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
                 }
@@ -1989,7 +2102,7 @@ static void vk_frame_end(void) {
                 SDL_GPURenderPass *pp;
                 float params[12] = {(float)(strength > 100 ? 100 : strength) / 100.0f, 0.35f, 0.35f, 0.6f, 0.25f, 0.25f, 0.72f,
                                     Port_Setting("post_aa", 1) ? 1.0f : 0.0f, /* (27 Nov 2026: anti-aliasing, post.frag) */
-                                    512.0f / (float)GS_W, 448.0f / (float)GS_H, 0.0f, 0.0f}; /* (the page in the larger buffer, as the copy's source) */
+                                    512.0f / (float)gsTgW, 448.0f / (float)gsTgH, 0.0f, 0.0f}; /* (the page in the larger buffer, as the copy's source) */
                 SDL_zero(ct);
                 ct.texture = swap;
                 ct.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -2305,11 +2418,11 @@ static void vk_target_copy(int src, int dst) {
     cmd = SDL_AcquireGPUCommandBuffer(sDev);
     SDL_zero(bl);
     bl.source.texture = sTgCol[src];
-    bl.source.w = GS_W * SCALE;
-    bl.source.h = GS_H * SCALE;
+    bl.source.w = gsTgW * SCALE;
+    bl.source.h = gsTgH * SCALE;
     bl.destination.texture = sTgCol[dst];
-    bl.destination.w = GS_W * SCALE;
-    bl.destination.h = GS_H * SCALE;
+    bl.destination.w = gsTgW * SCALE;
+    bl.destination.h = gsTgH * SCALE;
     bl.load_op = SDL_GPU_LOADOP_DONT_CARE;
     bl.filter = SDL_GPU_FILTER_NEAREST;
     SDL_BlitGPUTexture(cmd, &bl);

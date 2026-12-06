@@ -26,7 +26,7 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 z0;    // atmosphere: x strength 0..1, y where it starts (far_of), zw the colour's r, g
     vec4 z1;    // x: the colour's b; y: cinematic glow strength, z: its source's base level, w: sun rays strength
     vec4 z2;    // xy: where the sun's light comes from (the buffer's uv), zw: the picture's part of the buffer
-    vec4 z3;    // xyz: the sun's colour
+    vec4 z3;    // xyz: the sun's colour, w: texels a GS pixel (the resolution; 0: the copy is 1024 GS pixels wide)
 } p;
 
 vec3 glow_at(vec2 uv, float lod) { // a soft tent of four samples at a level of the glow's source
@@ -106,7 +106,8 @@ void main() {
         }
     }
     if (p.q.z > 0.0 && p.q.w > 0.0) {
-        vec2 gs = vUv * vec2(textureSize(src, 0)) / vec2(textureSize(src, 0).x / 1024.0); // (the pixel in GS pixels)
+        // (the pixel in GS pixels: z3.w texels a GS pixel, the resolution; 0 = a copy of the whole 1024-wide buffer)
+        vec2 gs = vUv * vec2(textureSize(src, 0)) / (p.z3.w > 0.0 ? p.z3.w : float(textureSize(src, 0).x) / 1024.0);
         float here = far_of(vUv);
         vec3 light = vec3(0.0);
         int n = int(p.q.w);

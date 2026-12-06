@@ -145,6 +145,7 @@ static int sDisplaySetting;
 
 int gsScale = 2;
 int gsPendingScale;
+int gsTgW = GS_W, gsTgH = GS_H; /* (gs_draw.h) */
 GsTex gsWhite;
 GsDraw *gsDraws;
 uint32_t gsDrawCount;
@@ -1897,13 +1898,13 @@ static int draw_state(int ctx, int topo, int sprite, int vu, GsDraw *d, float *u
                 float u0 = 0.0f, u1 = tw - 1.0f, v0 = 0.0f, v1 = th - 1.0f;
                 if (wms >= 2) { u0 = (float)((cl >> 4) & 0x3FF); u1 = (float)((cl >> 14) & 0x3FF); }
                 if (wmt >= 2) { v0 = (float)((cl >> 24) & 0x3FF); v1 = (float)((cl >> 34) & 0x3FF); }
-                d->rect[0] = (u0 + 0.5f) / (float)GS_W;
-                d->rect[1] = (v0 + 0.5f) / (float)GS_H;
-                d->rect[2] = (u1 + 0.5f) / (float)GS_W;
-                d->rect[3] = (v1 + 0.5f) / (float)GS_H;
+                d->rect[0] = (u0 + 0.5f) / (float)gsTgW;
+                d->rect[1] = (v0 + 0.5f) / (float)gsTgH;
+                d->rect[2] = (u1 + 0.5f) / (float)gsTgW;
+                d->rect[3] = (v1 + 0.5f) / (float)gsTgH;
             }
-            *us = tw / (float)GS_W;
-            *vs = th / (float)GS_H;
+            *us = tw / (float)gsTgW;
+            *vs = th / (float)gsTgH;
             if (lowres_now(src)) { /* (its picture is in the corner: one texel per GS pixel) */
                 int k;
                 for (k = 0; k < 4; k++) {
@@ -2072,7 +2073,7 @@ static void date_snapshot(const GsDraw *d) {
 int GsDraw_DateRegion(uint32_t k, int *rx, int *ry, int *rw, int *rh) {
     const GsDraw *c = &gsDraws[k];
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-    int W = GS_W * SCALE, H = GS_H * SCALE, ix0, iy0, ix1, iy1, whole = 0, any = 0;
+    int W = gsTgW * SCALE, H = gsTgH * SCALE, ix0, iy0, ix1, iy1, whole = 0, any = 0;
     uint32_t i, j;
 
     for (i = k + 1; i < gsDrawCount; i++) {
@@ -2699,6 +2700,7 @@ void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *
     gsTargets[d.target].draws++;
     gsTargets[d.target].gen = gGsPageGen[gsTargets[d.target].fbp & 511];
     u.target[0] = lowres_now(d.target) ? (float)SCALE : 1.0f; /* (a work buffer at the PS2's resolution: target_lowres) */
+    u.target[1] = (float)gsTgW * 0.5f, u.target[2] = (float)gsTgH * 0.5f; /* (the target's size: gs_draw.h) */
     last = gsDrawCount ? &gsDraws[gsDrawCount - 1] : NULL;
     if (last != NULL && same_state(last, &d) && memcmp(&gsVuUni[last->uniform], &u, sizeof(u)) == 0) {
         last->count += d.count;
@@ -2747,6 +2749,7 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     gsTargets[d.target].draws++;
     gsTargets[d.target].gen = gGsPageGen[gsTargets[d.target].fbp & 511];
     u.target[0] = lowres_now(d.target) ? (float)SCALE : 1.0f; /* (a work buffer at the PS2's resolution: target_lowres) */
+    u.target[1] = (float)gsTgW * 0.5f, u.target[2] = (float)gsTgH * 0.5f; /* (the target's size: gs_draw.h) */
     last = gsDrawCount ? &gsDraws[gsDrawCount - 1] : NULL;
     if (last != NULL && same_state(last, &d) && memcmp(&gsVuUni[last->uniform], &u, sizeof(u)) == 0) {
         last->count += d.count;
@@ -3083,6 +3086,7 @@ added:
     gsTargets[d.target].draws++;
     gsTargets[d.target].gen = gGsPageGen[gsTargets[d.target].fbp & 511];
     u.target[0] = lowres_now(d.target) ? (float)SCALE : 1.0f; /* (a work buffer at the PS2's resolution: target_lowres) */
+    u.target[1] = (float)gsTgW * 0.5f, u.target[2] = (float)gsTgH * 0.5f; /* (the target's size: gs_draw.h) */
     last = gsDrawCount ? &gsDraws[gsDrawCount - 1] : NULL;
     if (last != NULL && same_state(last, &d) && memcmp(&gsVuUni[last->uniform], &u, sizeof(u)) == 0) {
         last->count += d.count;

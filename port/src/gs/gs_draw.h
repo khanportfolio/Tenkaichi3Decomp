@@ -15,6 +15,11 @@ extern int gsScale;
 #define SCALE gsScale
 #define GS_W 1024
 #define GS_H 1024
+/* (6 Dec 2026) The part of GS_W x GS_H a render target's images hold, in GS pixels (times SCALE in texels): the whole
+   of it, or less when the back end fits its targets to the picture (gs_gpu.c, fit_pick: 640 x 512 on a Mac). Every
+   place that maps GS pixels to a target's texels or texture coordinates divides by these, not by GS_W / GS_H. Set
+   once, by the back end, before its first target is made. */
+extern int gsTgW, gsTgH;
 
 #define MAX_VERTS (1 << 20)
 #define MAX_DRAWS (1 << 16)
@@ -45,7 +50,8 @@ typedef uintptr_t GsTex;
 typedef struct Vu0Uniform {
     float boneA[16], boneB[16], pivotA[4], pivotB[4], screen[16], light[4], color0[4], color1[4], misc[4];
     float light2[4]; /* program 1: the y components of 10..13 (the second texture coordinate of its layer 1) */
-    float target[4]; /* x: GS pixels per texel of the target (SCALE for a work buffer at the PS2's resolution, target_lowres; 0 = 1) */
+    float target[4]; /* x: GS pixels per texel of the target (SCALE for a work buffer at the PS2's resolution, target_lowres; 0 = 1);
+                        y, z: half the target's size in GS pixels (gsTgW / 2, gsTgH / 2; 0 = 512, the whole GS_W x GS_H) */
 } Vu0Uniform;
 
 /* The shared side of a render target: everything that is GS state (which frame-buffer address it is,
