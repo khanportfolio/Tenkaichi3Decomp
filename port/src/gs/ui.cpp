@@ -1276,6 +1276,82 @@ extern "C" int Ui_MouseTaken(void) {
     return SDL_GetAtomicInt(&sMouseTaken);
 }
 
+/* BT3_UI_CLICK=<frame>:<what>[:right],... (testing without a person or the screen): from that frame shown a click is
+   put into the event queue on the middle of where <what> was last drawn: x (the meter's X), small (its small button),
+   mic, speaker; moved there, pressed two frames later, let go two after that. What the clicks do is in the log
+   ("bt3: ui: ..."). BT3_UI_MIC=1: the MIC / SPEAKER badge shown without a match. */
+enum { TEST_X, TEST_SMALL, TEST_MIC, TEST_SPEAKER, TEST_TARGETS };
+static ImVec2 sTestAt[TEST_TARGETS];
+extern "C" unsigned gGsFrame; // (gs_internal.h: frames shown)
+
+static void test_target(int k) {
+    ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    sTestAt[k] = ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+}
+
+static void test_clicks(void) {
+    static const char *const names[TEST_TARGETS] = {"x", "small", "mic", "speaker"};
+    static const char *list = (const char *)1; // (1: not read yet)
+    static int k = -1, step, button;
+    static unsigned at;
+    if (list == (const char *)1) {
+        list = getenv("BT3_UI_CLICK");
+    }
+    if (list == NULL || GsDraw_Window() == NULL) {
+        return;
+    }
+    if (k < 0) { // the next click of the list, once its frame has come
+        char what[16] = "", how[16] = "";
+        unsigned frame = 0;
+        int got = sscanf(list, "%u:%15[a-z]:%15[a-z]", &frame, what, how);
+        if (got < 2) {
+            list = NULL;
+            return;
+        }
+        if (gGsFrame < frame) {
+            return;
+        }
+        for (int i = 0; i < TEST_TARGETS; i++) {
+            k = strcmp(what, names[i]) == 0 ? i : k;
+        }
+        button = got == 3 && strcmp(how, "right") == 0 ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+        list = strchr(list, ',') != NULL ? strchr(list, ',') + 1 : "";
+        step = 0;
+        at = gGsFrame;
+        if (k < 0) {
+            return;
+        }
+    }
+    if (gGsFrame < at + (unsigned)step * 2u) {
+        return;
+    }
+    SDL_Event e;
+    SDL_zero(e);
+    ImVec2 p = sTestAt[k];
+    SDL_WindowID id = SDL_GetWindowID(GsDraw_Window());
+    if (step == 0) {
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.windowID = id;
+        e.motion.x = p.x;
+        e.motion.y = p.y;
+    } else {
+        e.type = step == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.windowID = id;
+        e.button.button = (Uint8)button;
+        e.button.down = step == 1;
+        e.button.clicks = 1;
+        e.button.x = p.x;
+        e.button.y = p.y;
+    }
+    e.common.timestamp = SDL_GetTicksNS();
+    SDL_PushEvent(&e);
+    fprintf(stderr, "bt3: ui: test: %s %s at %.0f, %.0f (frame %u)\n", step == 0 ? "move to" : step == 1 ? "press on" : "let go on",
+            names[k], p.x, p.y, gGsFrame);
+    if (++step > 2) {
+        k = -1;
+    }
+}
+
 static int corner_mouse_event(const SDL_Event *ev) {
     if (ev->type == SDL_EVENT_MOUSE_BUTTON_UP) {
         int bit = (int)SDL_BUTTON_MASK(ev->button.button), taken = SDL_GetAtomicInt(&sMouseTaken);
@@ -3071,6 +3147,8 @@ static void meter_small_set(bool on) {
     sMeterSmall = on ? 1 : 0;
     Port_SettingSave("meter_small", sMeterSmall);
     Port_SettingsWrite();
+    fprintf(stderr, "bt3: ui: the meter %s
+", on ? "folded into its small button (its X)" : "shown again (its small button)");
 }
 
 static const ImGuiWindowFlags kMeterFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
@@ -3085,6 +3163,7 @@ static void meter_small_draw(bool net, const int *n) {
     if (ImGui::Begin("##meter_small", NULL, kMeterFlags)) {
         float s = ImGui::GetFontSize() * 1.25f;
         bool click = ImGui::InvisibleButton("##meter_show", ImVec2(s, s));
+        test_target(TEST_SMALL);
         ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
         ImDrawList *dl = ImGui::GetWindowDrawList();
         if (ImGui::IsItemHovered()) {
@@ -3158,6 +3237,7 @@ static void meter_draw(void) {
         float x = ImMax(right, first + ImGui::GetStyle().ItemSpacing.x * 2.0f + s) - s;
         ImGui::SetCursorPos(ImVec2(x, top.y));
         bool click = ImGui::InvisibleButton("##meter_hide", ImVec2(s, s));
+        test_target(TEST_X);
         ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
         ImDrawList *dl = ImGui::GetWindowDrawList();
         bool hover = ImGui::IsItemHovered();
@@ -3901,6 +3981,10 @@ static bool frame_build(void) {
     if (lobbyPage) {
         gPortLobbyPageShown--;
     }
+    static const bool testMic = getenv("BT3_UI_MIC") != NULL; // (testing: test_clicks)
+    if (testMic) {
+        PortVoice_Live();
+    }
     // the mouse goes to the corner windows with buttons when one is drawn (corner_mouse_event)
     sCornerMouse = meter || (PortVoice_Shown() && !lobbyPage);
     if (PortVoice_Shown() && !lobbyPage) { // the mic badge, top right, in an online match; Ctrl+M turns the mic on and off
@@ -3922,9 +4006,14 @@ static bool frame_build(void) {
             // click: push to talk
             if (ImGui::Button(mode == VOICE_ON ? "MIC ON" : mode == VOICE_PTT ? "MIC: HOLD V" : "MIC OFF")) {
                 PortVoice_MicSet(mode == VOICE_OFF);
+                fprintf(stderr, "bt3: ui: MIC clicked: %s
+", mode == VOICE_OFF ? "on" : "off");
             } else if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                 PortVoice_ModeSet(mode == VOICE_PTT ? VOICE_OFF : VOICE_PTT);
+                fprintf(stderr, "bt3: ui: MIC right-clicked: %s
+", mode == VOICE_PTT ? "off" : "push to talk");
             }
+            test_target(TEST_MIC);
             ImGui::PopStyleColor();
             ImGui::SetItemTooltip("Your microphone: a click turns it on or off; a right click: push to talk (hold V). Ctrl+M: on / off.");
             bool spk = PortVoice_SpeakerOn() != 0;
@@ -3932,7 +4021,10 @@ static bool frame_build(void) {
             ImGui::PushStyleColor(ImGuiCol_Button, spk ? ImVec4(0.1f, 0.4f, 0.6f, 1) : ImVec4(0.55f, 0.12f, 0.12f, 1));
             if (ImGui::Button(spk ? "SPEAKER ON" : "SPEAKER OFF")) {
                 PortVoice_SpeakerSet(!spk);
+                fprintf(stderr, "bt3: ui: SPEAKER clicked: %s
+", spk ? "off" : "on");
             }
+            test_target(TEST_SPEAKER);
             ImGui::PopStyleColor();
             ImGui::SetItemTooltip("The others' voices: on or off.");
             if (PortVoice_TheyTalk()) {
@@ -3942,6 +4034,7 @@ static bool frame_build(void) {
         }
         ImGui::End();
     }
+    test_clicks(); // (BT3_UI_CLICK, testing)
     if (names && GsDraw_HudShown() && gUiPresentW > 0 && gUiPresentH > 0) { // (with the HUD: not over an intro)
         // Under each side's health bar (the game's 512 x 448 page: the bars end at about y 50). The left place is
         // side 0's, or this player's own side when the HUD's sides are swapped.
