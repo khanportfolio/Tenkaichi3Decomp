@@ -3005,13 +3005,12 @@ static void Lb_Focus(s32 it) {
     }
 }
 
-/* The players standing: in 3D when the models are in (src/menu/port_modmgr.c), their pictures until then. (10 Dec 2026:
-   in an online lobby too while it waits, as the duel's select stands them; lobby_3d_online=0 back to the pictures) */
+/* The players standing: in 3D when the models are in (src/menu/port_modmgr.c), their pictures until then. */
 static void Lb_Squad(void) {
     PortLobbyView *v = &sTbLv;
     s32 want[2];
     s32 k;
-    s32 on = Port_Setting("lobby_3d", 1) != 0 && v->state == 2 && (!Port_NetSession() || (v->phase == 0 && Port_Setting("lobby_3d_online", 1) != 0)) && sTb->mode == TB_LOBBY && !sTb->leaving;
+    s32 on = Port_Setting("lobby_3d", 1) != 0 && v->state == 2 && !Port_NetSession() && sTb->mode == TB_LOBBY && !sTb->leaving;
 
     sLb3d[0] = 0;
     sLb3d[1] = 0;
@@ -3650,11 +3649,12 @@ extern const char *Port_StageNameEn(int stage);
    battle reads, BtlMemberParam in common file 2 at header word 8, with a package's own numbers over it, as the battle
    takes them) and its other forms. The disc has no attack or defence numbers and no move names as text (the skill
    list draws them as pictures), so neither is shown. The races and the forms are tables of this file. */
-/* each disc fighter's race: S Saiyan, E Earthling, N Namekian, A Android, M Majin, O others */
+/* each disc fighter's race (10 Dec 2026, by their names): S Saiyan (and the half-Saiyans, the fusions), E Earthling,
+   N Namekian, A Android (Cell too), M Majin Buu (his forms), O others; D Destroyer is for the added ones only */
 static const char kLbFsRace[] =
     "SSSSSSSSSSSSSSSSSSSSSSNNNEEEESSSSSSSSSSSSSSSSSSSSSSSSSSEEEOO"
     "EOOSEEEEEEASSSSSSSSOSSOOOOOOOOOOOOOOOOOOAAAAAAAAAAOOMMMMMMOO"
-    "OSSNNOOOAAASSSOOOOOOOOOOAOOOEAEOOOONAEESS"
+    "OSSNNOOOAAASSSOOOOOOOOOOAOOOEEEOEENNAEESS"
     ;
 /* the first fighter of each one's transformations (its forms are the ones with the same first) */
 static const u8 kLbFsFirst[161] = {
@@ -3679,21 +3679,74 @@ extern int Port_CharaStat(int chara, int which, int value); /* plat_charas.c: a 
 #define LB_FS_GY1 606.0f
 #define LB_FS_CH 57.0f /* a row's height */
 
-static s32 sLbFsRace;      /* the tab: 0 all, 1 Saiyan, 2 Earthling, 3 Namekian, 4 Android, 5 Majin, 6 others */
+static s32 sLbFsRace;      /* the tab: 0 all, 1 Saiyan, 2 Earthling, 3 Namekian, 4 Android, 5 Majin Buu, 6 Destroyer, 7 others */
 static s32 sLbFsList[512]; /* the tab's fighters (the disc's 0..160, the added ones from 198) */
 static s32 sLbFsCount;
 static u32 sLbFsSeed = 0x2545F491u; /* (Random: this page's own numbers, not the game's) */
-static const char *const kLbFsTab[7] = {"ALL", "SAIYAN", "EARTHLING", "NAMEKIAN", "ANDROID", "MAJIN", "OTHERS"};
+static const char *const kLbFsTab[8] = {"ALL", "SAIYAN", "EARTHLING", "NAMEKIAN", "ANDROID", "MAJIN BUU", "DESTROYER", "OTHERS"};
 
 static s32 Lb_FsBase(s32 id) {
     return id >= 198 ? Port_CharaBase(id) : id;
 }
 
+/* An added fighter's race by its name (their packages' bases are only whose moves they borrow): 0 not known. */
+static s32 Lb_FsHas(const char *n, const char *w) {
+    s32 i;
+    s32 k;
+
+    for (i = 0; n[i] != 0; i++) {
+        for (k = 0; w[k] != 0 && n[i + k] != 0; k++) {
+            char a = n[i + k];
+            char b = w[k];
+
+            if (a >= 'a' && a <= 'z') {
+                a -= 32;
+            }
+            if (a != b) {
+                break;
+            }
+        }
+        if (w[k] == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static s32 Lb_FsAddedRace(s32 id) {
+    const char *n = Port_FighterNameEn(id);
+
+    if (n == NULL || Lb_FsHas(n, "POWER ")) {
+        return 0; /* (a disc fighter's stronger copy: as the disc's) */
+    }
+    if (Lb_FsHas(n, "BEERUS") || Lb_FsHas(n, "CHAMPA")) {
+        return 6;
+    }
+    if (Lb_FsHas(n, "ZAMASU") || Lb_FsHas(n, "ZENO") || Lb_FsHas(n, "JIREN") || Lb_FsHas(n, "HIT") || Lb_FsHas(n, "FRIEZA")) {
+        return 7;
+    }
+    if (Lb_FsHas(n, "GAMMA") || Lb_FsHas(n, "CELL")) {
+        return 4;
+    }
+    if (Lb_FsHas(n, "PICCOLO")) {
+        return 3;
+    }
+    if (Lb_FsHas(n, "GOKU") || Lb_FsHas(n, "VEGETA") || Lb_FsHas(n, "GOHAN") || Lb_FsHas(n, "TRUNKS") || Lb_FsHas(n, "BROLY") ||
+        Lb_FsHas(n, "GOGETA") || Lb_FsHas(n, "VEGITO") || Lb_FsHas(n, "CAULIFLA") || Lb_FsHas(n, "KALE") || Lb_FsHas(n, "KEFLA") ||
+        Lb_FsHas(n, "ROSE") || Lb_FsHas(n, "BLACK")) {
+        return 1;
+    }
+    return 0;
+}
+
 static s32 Lb_FsRaceOf(s32 id) {
     s32 b = Lb_FsBase(id);
 
+    if (id >= 198 && Lb_FsAddedRace(id) != 0) {
+        return Lb_FsAddedRace(id);
+    }
     if (b < 0 || b >= 161) {
-        return 6;
+        return 7;
     }
     switch (kLbFsRace[b]) {
     case 'S':
@@ -3707,7 +3760,7 @@ static s32 Lb_FsRaceOf(s32 id) {
     case 'M':
         return 5;
     default:
-        return 6;
+        return 7;
     }
 }
 
@@ -3723,6 +3776,8 @@ static u32 Lb_FsRaceColor(s32 race, s32 a) {
         return Ps_Rgba(0xB0, 0xB8, 0xD0, a);
     case 5:
         return Ps_Rgba(0xFF, 0x60, 0xC8, a);
+    case 6:
+        return Ps_Rgba(0xA0, 0x60, 0xFF, a);
     default:
         return Ps_Rgba(0xFF, 0xD8, 0x40, a);
     }
@@ -3749,8 +3804,9 @@ static s32 sLbMpCat;       /* the tab: 0 all, 1 Earth, 2 planet, 3 tournament, 4
 static s32 sLbMpList[256]; /* the tab's maps: -1 the players choose, the disc's 0..34, the added ones from 36 */
 static s32 sLbMpCount;
 static const char *const kLbMpTab[5] = {"ALL", "EARTH", "PLANET", "TOURNAMENT", "SPECIAL"};
-/* each disc map's tab: E Earth, P planet, T tournament, S special */
-static const char kLbMpCatOf[] = "EEPPTSTPSEEEEPESPESEEEEEEEETTEEEEEP";
+/* each disc map's tab (10 Dec 2026, corrected): E Earth, P another planet, T tournament arenas (and the Cell Games), S
+   the other worlds (Supreme Kai's World, the Time Chamber, Outer Space, Hell) */
+static const char kLbMpCatOf[] = "EEPPTETSSEEEEPEESESEEEEEEEETTEEEEEP";
 static const char *const kLbMpEnv[35] = {
     "WASTELAND", "ROCKY CANYON", "NAMEK", "NAMEK (EXPLODING)", "TOURNAMENT ARENA", "SKY PALACE", "TOURNAMENT ARENA",
     "SACRED WORLD", "ENDLESS WHITE VOID", "CITY", "MOUNTAINS", "ISLANDS AND SEA", "ISLAND", "ALIEN PLANET", "ICE",
@@ -3764,7 +3820,7 @@ static s32 Lb_MpCatOf(s32 id) {
         return 0;
     }
     if (id >= 35) {
-        return 4;
+        return 1; /* (the added maps: River Valley, Festival City) */
     }
     switch (kLbMpCatOf[id]) {
     case 'E':
@@ -4536,8 +4592,8 @@ static s32 Lb_FsBox(s32 i, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
 
 /* Tab t's box: ALL a short one, then six of the same width. */
 static void Lb_FsTabBox(s32 t, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
-    f32 a = t == 0 ? 66.0f : 160.0f + 113.0f * (f32)(t - 1);
-    f32 b = t == 0 ? 148.0f : a + 106.0f;
+    f32 a = t == 0 ? 50.0f : 122.0f + 104.5f * (f32)(t - 1); /* (eight: Majin Buu and Destroyer added) */
+    f32 b = t == 0 ? 116.0f : a + 99.0f;
 
     *x0 = Lb_X(a);
     *x1 = Lb_X(b);
@@ -4623,7 +4679,7 @@ static void Lb_FsUpdate(s32 live) {
                 hit = i;
             }
         }
-        for (i = 0; i < 7; i++) {
+        for (i = 0; i < 8; i++) {
             f32 x0;
             f32 y0;
             f32 x1;
@@ -4668,9 +4724,9 @@ static void Lb_FsUpdate(s32 live) {
         }
     }
     if (pad->gamePressed & PADG_L1) { /* the tabs: L1 / R1, or a click */
-        newTab = (sLbFsRace + 6) % 7;
+        newTab = (sLbFsRace + 7) % 8;
     } else if (pad->gamePressed & PADG_R1) {
-        newTab = (sLbFsRace + 1) % 7;
+        newTab = (sLbFsRace + 1) % 8;
     } else if ((ev & 2) && tab >= 0) {
         newTab = tab;
     }
@@ -4777,7 +4833,7 @@ static void Lb_FsDraw(void) {
     /* the left panel: tabs, grid, footer */
     Ps_Rect(Lb_X(33.0f), Lb_Y(98.0f), Lb_X(872.0f), Lb_Y(652.0f), Ps_Rgba(0x0C, 0x1A, 0x50, 0x64), Ps_Rgba(0x06, 0x0C, 0x2C, 0x6C));
     Lb_Frame(Lb_X(33.0f), Lb_Y(98.0f), Lb_X(872.0f), Lb_Y(652.0f), 0.8f, Ps_Rgba(0x40, 0x90, 0xFF, 0x60));
-    for (i = 0; i < 7; i++) {
+    for (i = 0; i < 8; i++) {
         f32 x0;
         f32 y0;
         f32 x1;
@@ -4898,7 +4954,7 @@ static void Lb_FsDrawText(void) {
     Ps_Align(2);
     Ps_Text(Lb_X(866.0f), Ps_TextTop(Lb_Y(80.0f), 0.36f), "ONLY YOU SEE THIS LIST", 0.36f, 0.0f, 3);
     Ps_Align(0);
-    for (i = 0; i < 7; i++) {
+    for (i = 0; i < 8; i++) {
         f32 x0;
         f32 y0;
         f32 x1;
