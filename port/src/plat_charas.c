@@ -37,6 +37,7 @@
 
 #include <time.h>
 #include "plat_charas.h"
+extern int Port_Setting(const char *name, int def); /* plat_settings.c */
 
 extern int PortExtras_Dir(const char *kind, const char *env, char *out, unsigned size); /* plat_extras.c */
 
@@ -1047,13 +1048,423 @@ static void load(void) {
     }
 }
 
+/*
+ * The standard characters (9 Dec 2026). Online, the added characters are only on when both players' `characters`
+ * folders are the same to the byte (gs/net.c, the mods number). A change on one machine (the Mod Manager rewrites
+ * load_order.txt and the character.txt files, makes chips, takes packages out; or a file edited by hand) turned
+ * them off for every match until someone found the file. So at each start of the game the folder is put back to
+ * the standard: `characters_standard` beside it holds a list of every file with its size (manifest.txt) and a copy
+ * of every .txt and .bin (2.7 MB of the 360 MB). A file that differs from its copy, or is missing, is copied back;
+ * a missing package file is moved back from characters_removed (where the Mod Manager puts what it takes out);
+ * anything that is not in the list is moved to characters_reset/<date time>/ (nothing is deleted). The Mod
+ * Manager's changes therefore last until the game is closed. Setting chara_standard (1), BT3_CHARA_STANDARD=0/1.
+ * The first start without a standard makes it from the folder as it is (a fresh package is the standard);
+ * PortCharas_StandardMake (the settings window's button) makes it again from the folder as it is now.
+ */
+#ifdef _WIN32
+#include <direct.h>
+#define std_mkdir(p) _mkdir(p)
+#define std_rmdir(p) _rmdir(p)
+#else
+#include <unistd.h>
+#define std_mkdir(p) mkdir(p, 0755)
+#define std_rmdir(p) rmdir(p)
+#endif
+#define STD_MAX 16384
+typedef struct {
+    char rel[256];
+    long size;
+} StdFile;
+static StdFile *sStd;
+static int sStdN, sStdFixed, sStdSaid;
+#define STD_SAY(...) do { if (sStdSaid++ < 12) fprintf(stderr, __VA_ARGS__); } while (0) /* (the first few, then the count) */
+
+static int std_copied(const char *rel) { /* kept as a copy: the small files the Mod Manager or a hand may change */
+    return ends_nocase(rel, ".txt") || ends_nocase(rel, ".bin");
+}
+static long std_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (long)st.st_size : -1;
+}
+static int std_isdir(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+/* every folder on the way to `path` (a file's path: its last part is not made) */
+static void std_dirs_for(const char *path) {
+    char buf[700];
+    size_t i;
+    snprintf(buf, sizeof(buf), "%s", path);
+    for (i = 1; buf[i] != '\0'; i++) {
+        if (buf[i] == '/' || buf[i] == '\\') {
+            char c = buf[i];
+            buf[i] = '\0';
+            if (!std_isdir(buf)) {
+                std_mkdir(buf);
+            }
+            buf[i] = c;
+        }
+    }
+}
+static int std_copy(const char *from, const char *to) {
+    char tmp[720];
+    unsigned char buf[65536];
+    FILE *a, *b;
+    size_t n;
+    int ok = 1;
+    std_dirs_for(to);
+    snprintf(tmp, sizeof(tmp), "%s.new", to);
+    if ((a = fopen(from, "rb")) == NULL) {
+        return 0;
+    }
+    if ((b = fopen(tmp, "wb")) == NULL) {
+        fclose(a);
+        return 0;
+    }
+    while ((n = fread(buf, 1, sizeof(buf), a)) > 0) {
+        if (fwrite(buf, 1, n, b) != n) {
+            ok = 0;
+            break;
+        }
+    }
+    fclose(a);
+    if (fclose(b) != 0) {
+        ok = 0;
+    }
+    if (ok) {
+#ifdef _WIN32
+        remove(to); /* (rename does not replace on Windows; `to` was moved aside or is a stale copy of the standard) */
+#endif
+        ok = rename(tmp, to) == 0;
+    }
+    if (!ok) {
+        remove(tmp);
+    }
+    return ok;
+}
+static int std_same(const char *a, const char *b) { /* the same bytes (small files) */
+    static unsigned char x[65536], y[65536];
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    int same = fa != NULL && fb != NULL;
+    while (same) {
+        size_t n = fread(x, 1, sizeof(x), fa), m = fread(y, 1, sizeof(y), fb);
+        if (n != m || memcmp(x, y, n) != 0) {
+            same = 0;
+        } else if (n == 0) {
+            break;
+        }
+    }
+    if (fa != NULL) {
+        fclose(fa);
+    }
+    if (fb != NULL) {
+        fclose(fb);
+    }
+    return same;
+}
+/* `name` beside the characters folder (characters_standard, characters_removed, characters_reset) */
+static int std_beside(const char *root, const char *name, char *out, size_t size) {
+    const char *slash = strrchr(root, '/'), *back = strrchr(root, '\\');
+    int n;
+    if (back != NULL && (slash == NULL || back > slash)) {
+        slash = back;
+    }
+    n = slash != NULL ? snprintf(out, size, "%.*s/%s", (int)(slash - root), root, name) : snprintf(out, size, "%s", name);
+    return n > 0 && (size_t)n < size;
+}
+/* every file under `dir` (paths from the characters folder, `rel` so far) into list; how many */
+static int std_walk(const char *dir, const char *rel, StdFile *list, int n) {
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    if (d == NULL) {
+        return n;
+    }
+    while ((de = readdir(d)) != NULL && n < STD_MAX) {
+        char path[700], r[256];
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0 || !join(path, sizeof(path), dir, de->d_name)) {
+            continue;
+        }
+        if (snprintf(r, sizeof(r), "%s%s%s", rel, rel[0] != '\0' ? "/" : "", de->d_name) >= (int)sizeof(r)) {
+            continue;
+        }
+        if (std_isdir(path)) {
+            n = std_walk(path, r, list, n);
+        } else if (std_size(path) >= 0) {
+            snprintf(list[n].rel, sizeof(list[n].rel), "%s", r);
+            list[n].size = std_size(path);
+            n++;
+        }
+    }
+    closedir(d);
+    return n;
+}
+static int std_find(const char *rel) {
+    int i;
+    for (i = 0; i < sStdN; i++) {
+        if (strcmp(sStd[i].rel, rel) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+/* `rel` of the characters folder moved into characters_reset/<when>/ (made on first use) */
+static void std_set_aside(const char *root, const char *rel, const char *when) {
+    char from[700], dir[400], to[900];
+    if (!join(from, sizeof(from), root, rel) || !std_beside(root, "characters_reset", dir, sizeof(dir))) {
+        return;
+    }
+    snprintf(to, sizeof(to), "%s/%s/%s", dir, when, rel);
+    std_dirs_for(to);
+    if (rename(from, to) == 0) {
+        STD_SAY("bt3: characters: standard: %s was changed or added here: moved to characters_reset/%s\n", rel, when);
+    }
+}
+static int std_known_dir(const char *rel) { /* a folder some file of the standard is in */
+    size_t n = strlen(rel);
+    int i;
+    for (i = 0; i < sStdN; i++) {
+        if (strncmp(sStd[i].rel, rel, n) == 0 && sStd[i].rel[n] == '/') {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* folders under `dir` that hold nothing of the standard (a package the Mod Manager put in): aside as a whole */
+static int std_new_dirs(const char *root, const char *dir, const char *rel, const char *when) {
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    char names[256][128];
+    int n = 0, i, moved = 0;
+    if (d == NULL) {
+        return 0;
+    }
+    while ((de = readdir(d)) != NULL && n < 256) {
+        char path[700];
+        if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0 && strlen(de->d_name) < 128 &&
+            join(path, sizeof(path), dir, de->d_name) && std_isdir(path)) {
+            snprintf(names[n++], 128, "%s", de->d_name);
+        }
+    }
+    closedir(d);
+    for (i = 0; i < n; i++) {
+        char path[700], r[256];
+        if (snprintf(r, sizeof(r), "%s%s%s", rel, rel[0] != '\0' ? "/" : "", names[i]) >= (int)sizeof(r) || !join(path, sizeof(path), dir, names[i])) {
+            continue;
+        }
+        if (!std_known_dir(r)) {
+            std_set_aside(root, r, when);
+            moved++;
+        } else {
+            moved += std_new_dirs(root, path, r, when);
+        }
+    }
+    return moved;
+}
+/* the folders of `path` (a file moved out of characters_removed) that are empty now, up to characters_removed */
+static void std_prune(const char *path, const char *top) {
+    char buf[900];
+    size_t t = strlen(top);
+    snprintf(buf, sizeof(buf), "%s", path);
+    for (;;) {
+        char *slash = strrchr(buf, '/'), *back = strrchr(buf, '\\');
+        if (back != NULL && (slash == NULL || back > slash)) {
+            slash = back;
+        }
+        if (slash == NULL || (size_t)(slash - buf) <= t) {
+            return;
+        }
+        *slash = '\0';
+        if (std_rmdir(buf) != 0) { /* (only an empty folder goes) */
+            return;
+        }
+    }
+}
+
+/* `s` moved back from characters_removed (the Mod Manager's `<package>` or `<package> (n)`) to `path`, when the file
+   there is the standard's: the same bytes as `copy`, or (no copy) the same size. 1 if it was. */
+static int std_from_removed(const StdFile *s, const char *removed, const char *path, const char *copy) {
+    const char *slash = strchr(s->rel, '/');
+    char from[900];
+    int k;
+    for (k = 1; slash != NULL && k < 100; k++) {
+        if (k == 1) {
+            snprintf(from, sizeof(from), "%s/%s", removed, s->rel);
+        } else {
+            snprintf(from, sizeof(from), "%s/%.*s (%d)%s", removed, (int)(slash - s->rel), s->rel, k, slash);
+        }
+        if (std_size(from) == s->size && (copy == NULL || std_same(from, copy))) {
+            std_dirs_for(path);
+            if (rename(from, path) == 0) {
+                std_prune(from, removed);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int std_make(const char *root) {
+    static StdFile list[STD_MAX];
+    char dir[400], path[700], copy[900], old[500];
+    FILE *f;
+    int n, i, copies = 0;
+    if (!std_beside(root, "characters_standard", dir, sizeof(dir))) {
+        return 0;
+    }
+    if (std_isdir(dir)) { /* (the standard before: kept, not deleted) */
+        char when[32];
+        time_t t = time(NULL);
+        strftime(when, sizeof(when), "%Y-%m-%d_%H%M%S", localtime(&t));
+        snprintf(old, sizeof(old), "%s.before-%s", dir, when);
+        if (rename(dir, old) != 0) {
+            return 0;
+        }
+    }
+    n = std_walk(root, "", list, 0);
+    if (n == 0 || n >= STD_MAX) {
+        return 0;
+    }
+    std_mkdir(dir);
+    for (i = 0; i < n; i++) {
+        if (std_copied(list[i].rel)) {
+            snprintf(copy, sizeof(copy), "%s/files/%s", dir, list[i].rel);
+            if (!join(path, sizeof(path), root, list[i].rel) || !std_copy(path, copy)) {
+                fprintf(stderr, "bt3: characters: standard: could not copy %s\n", list[i].rel);
+                return 0;
+            }
+            copies++;
+        }
+    }
+    snprintf(path, sizeof(path), "%s/manifest.txt", dir);
+    if ((f = fopen(path, "wb")) == NULL) {
+        return 0;
+    }
+    fprintf(f, "# The standard characters folder (plat_charas.c): every file with its size, from the characters folder.\n");
+    for (i = 0; i < n; i++) {
+        fprintf(f, "%ld\t%s\n", list[i].size, list[i].rel);
+    }
+    fclose(f);
+    fprintf(stderr, "bt3: characters: standard made: %d files (%d kept as copies) in characters_standard\n", n, copies);
+    return n;
+}
+
+int PortCharas_StandardMake(void) {
+    char root[300];
+    return PortExtras_Dir("characters", "BT3_CHARACTERS", root, sizeof(root)) ? std_make(root) : 0;
+}
+int PortCharas_StandardFixed(void) { /* how many files the start put back or moved aside */
+    return sStdFixed;
+}
+
+static void std_keep(const char *root) {
+    static StdFile now[STD_MAX];
+    char dir[400], path[700], line[400], when[32], removed[400];
+    FILE *f;
+    int i, n, missing = 0, bad = 0;
+    time_t t = time(NULL);
+    if ((getenv("BT3_CHARA_STANDARD") != NULL ? atoi(getenv("BT3_CHARA_STANDARD")) : Port_Setting("chara_standard", 1)) == 0 ||
+        !std_beside(root, "characters_standard", dir, sizeof(dir)) || !std_isdir(root)) {
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/manifest.txt", dir);
+    if ((f = fopen(path, "rb")) == NULL) {
+        std_make(root); /* the first start: the folder as it is now is the standard */
+        return;
+    }
+    if (sStd == NULL && (sStd = calloc(STD_MAX, sizeof(*sStd))) == NULL) {
+        fclose(f);
+        return;
+    }
+    sStdN = 0;
+    while (fgets(line, sizeof(line), f) != NULL && sStdN < STD_MAX) {
+        char *tab = strchr(line, '\t'), *end;
+        if (line[0] == '#' || tab == NULL) {
+            continue;
+        }
+        *tab = '\0';
+        end = tab + 1 + strcspn(tab + 1, "\r\n");
+        *end = '\0';
+        if (tab[1] == '\0' || strstr(tab + 1, "..") != NULL || tab[1] == '/' || strlen(tab + 1) >= sizeof(sStd[0].rel)) {
+            continue; /* (only paths inside the folder) */
+        }
+        sStd[sStdN].size = strtol(line, NULL, 10);
+        snprintf(sStd[sStdN].rel, sizeof(sStd[sStdN].rel), "%s", tab + 1);
+        sStdN++;
+    }
+    fclose(f);
+    if (sStdN == 0) {
+        return;
+    }
+    strftime(when, sizeof(when), "%Y-%m-%d_%H%M%S", localtime(&t));
+    std_beside(root, "characters_removed", removed, sizeof(removed));
+    sStdFixed += std_new_dirs(root, root, "", when);
+    n = std_walk(root, "", now, 0);
+    for (i = 0; i < n; i++) { /* what is here and not in the standard: aside */
+        if (std_find(now[i].rel) < 0) {
+            std_set_aside(root, now[i].rel, when);
+            sStdFixed++;
+        }
+    }
+    for (i = 0; i < sStdN; i++) {
+        const StdFile *s = &sStd[i];
+        char copy[900];
+        long have;
+        if (!join(path, sizeof(path), root, s->rel)) {
+            continue;
+        }
+        have = std_size(path);
+        if (std_copied(s->rel)) {
+            snprintf(copy, sizeof(copy), "%s/files/%s", dir, s->rel);
+            if (std_size(copy) < 0) { /* (the standard's own copy is gone: the file here stays as it is) */
+                bad++;
+                continue;
+            }
+            if (have >= 0 && std_same(path, copy)) {
+                continue;
+            }
+            if (have >= 0) {
+                std_set_aside(root, s->rel, when);
+            } else if (std_from_removed(s, removed, path, copy)) {
+                STD_SAY("bt3: characters: standard: %s moved back from characters_removed\n", s->rel);
+                sStdFixed++;
+                continue;
+            }
+            if (std_copy(copy, path)) {
+                STD_SAY("bt3: characters: standard: %s put back\n", s->rel);
+                sStdFixed++;
+            } else {
+                bad++;
+            }
+        } else if (have < 0) { /* a package file gone: the Mod Manager moved its package to characters_removed */
+            if (std_from_removed(s, removed, path, NULL)) {
+                STD_SAY("bt3: characters: standard: %s moved back from characters_removed\n", s->rel);
+                sStdFixed++;
+            } else {
+                missing++;
+            }
+        } else if (have != s->size) {
+            bad++; /* (a sound or model file changed: not kept as a copy, the package has to be put in again) */
+            fprintf(stderr, "bt3: characters: standard: %s differs from the standard and cannot be put back here\n", s->rel);
+        }
+    }
+    if (sStdFixed > 0 || missing > 0 || bad > 0) {
+        fprintf(stderr, "bt3: characters: standard: %d files put back or moved aside, %d missing, %d not put back\n", sStdFixed, missing, bad);
+    } else {
+        fprintf(stderr, "bt3: characters: standard: the folder is the standard (%d files)\n", sStdN);
+    }
+}
+
 void PortCharas_Init(void) {
+    char root[300];
     if (sInit) {
         return;
     }
     sInit = 1;
     if (getenv("BT3_NET_SESSION") != NULL && (getenv("BT3_NET_HOST") != NULL || getenv("BT3_NET_JOIN") != NULL)) {
         return; /* the program was started for an online session: the folder is not read */
+    }
+    if (PortExtras_Dir("characters", "BT3_CHARACTERS", root, sizeof(root))) {
+        std_keep(root); /* (before the folder is read: the Mod Manager's changes of the last run are undone) */
     }
     load();
 }

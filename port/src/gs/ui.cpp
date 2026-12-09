@@ -30,6 +30,9 @@
 #define PRESET_NORMAL_RIM 0     /* rim light off (it draws each fighter's shading layer twice) */
 #define PRESET_NORMAL_TEXPACK 1 /* HD textures on */
 
+extern "C" int PortCharas_StandardMake(void);  // plat_charas.c: the characters folder as it is now becomes the standard
+extern "C" int PortCharas_StandardFixed(void); // ... how many files this start put back or moved aside
+
 static int sMeter = -1; // the meter (frame rate, connection): -1 not read yet
 static int sMeterSmall = -1; // its X folded it into a small button (meter_draw): -1 not read yet
 static bool meter_on(void);
@@ -2079,6 +2082,31 @@ static void online_tab(void) {
     ImGui::SetItemTooltip("Off: every online match is the original game, so you can play anyone.\n"
                           "On: when the other player has exactly the same mod pack (same characters folder, same game\n"
                           "version) and this on too, the match has all the added characters. Anyone else: the original game.");
+    bool keepStd = Port_Setting("chara_standard", 1) != 0;
+    if (ImGui::Checkbox("Undo character changes at every start (keeps Super characters online)", &keepStd)) {
+        Port_SettingSave("chara_standard", keepStd);
+        Port_SettingsWrite();
+    }
+    ImGui::SetItemTooltip("On: each time the game starts, the characters folder is put back to the standard: what the Mod\n"
+                          "Manager or a hand changed (order, on/off, names, numbers, removed packages) is undone, so it is the\n"
+                          "same as your friends' and the Super characters stay on online. What was changed is kept in\n"
+                          "characters_reset. Off: your changes stay (and online may turn the Super characters off).");
+    {
+        static int made = -1; // the last press: how many files the new standard has (0: failed)
+        int fixed = PortCharas_StandardFixed();
+        if (fixed > 0) {
+            ImGui::TextDisabled("This start put back %d changed file%s.", fixed, fixed == 1 ? "" : "s");
+        }
+        if (ImGui::Button("Make the characters as they are now the standard")) {
+            made = PortCharas_StandardMake();
+        }
+        ImGui::SetItemTooltip("Only when the new characters are the same on every machine you play with (for example after\n"
+                              "everyone installed the same new mod pack). The standard before is kept as characters_standard.before-...");
+        if (made >= 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled(made > 0 ? "done: %d files" : "could not be made", made);
+        }
+    }
     bool chat = PortChat_Enabled() != 0;
     if (ImGui::Checkbox("Online chat", &chat)) {
         PortChat_EnabledSet(chat);
