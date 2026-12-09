@@ -2980,10 +2980,27 @@ static void Lb_Focus(s32 it) {
         return;
     }
     Lb_Box(it, &x0, &y0, &x1, &y1);
-    if (it >= LBI_MIC && it <= LBI_QUICK) {
+    if (it >= LBI_MIC && it <= LBI_QUICK) { /* the round buttons: a ring */
         Ps_Disc((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (y1 - y0) * 0.5f + 3.5f, Ps_Rgba(0xFF, 0xD2, 0x3C, 0x80), Ps_Rgba(0xFF, 0xB0, 0x20, 0x80));
-    } else {
+    } else if (it == LBI_COPY || it == LBI_MICT || it == LBI_SPKT) { /* the pill-shaped ones: a pill */
         Ps_Pill(TBO_KIT_SEL, x0 - 3.0f, y0 - 3.0f, x1 + 3.0f, y1 + 3.0f, 0x80);
+    } else {
+        /* 9 Dec 2026 (the user: "when I hover, the outline is circular when the box is rectangle"): the gold pill's
+           round ends stood out past every rectangular box (START, the places, the panels, the tiles). A frame of the
+           box's own shape instead: a soft gold band around it and a bright line at its edge. */
+        f32 o = 3.0f;
+        f32 t = 1.4f;
+        u32 soft = Ps_Rgba(0xFF, 0xC8, 0x30, 0x30);
+        u32 line = Ps_Rgba(0xFF, 0xD8, 0x50, 0x80);
+
+        Ps_Rect(x0 - o, y0 - o, x1 + o, y0, soft, soft);
+        Ps_Rect(x0 - o, y1, x1 + o, y1 + o, soft, soft);
+        Ps_Rect(x0 - o, y0, x0, y1, soft, soft);
+        Ps_Rect(x1, y0, x1 + o, y1, soft, soft);
+        Ps_Rect(x0 - o, y0 - o, x1 + o, y0 - o + t, line, line);
+        Ps_Rect(x0 - o, y1 + o - t, x1 + o, y1 + o, line, line);
+        Ps_Rect(x0 - o, y0 - o + t, x0 - o + t, y1 + o - t, line, line);
+        Ps_Rect(x1 + o - t, y0 - o + t, x1 + o, y1 + o - t, line, line);
     }
 }
 

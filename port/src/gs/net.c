@@ -1041,7 +1041,7 @@ static void voice_send(void) {
 enum { T_SPEC_HELLO = 20, T_SPEC_WAIT = 21, T_SPEC_NO = 22, T_SPEC_SETUP = 23, T_SPEC_DATA = 24, T_SPEC_ACK = 25, T_SPEC_BYE = 26, T_SPEC_LIST = 27,
        T_SPEC_READY = 28 };
 enum { SPEC_VERSION = 1, SPEC_MAX = 6, SPEC_HEAD = 32, SPEC_PAYLOAD = 1150, SPEC_BURST = 2, SPEC_BUFFER = 60, SPEC_MAX_BLANKS = 1000000 };
-enum { SPEC_NO_VERSION = 1, SPEC_NO_DATA = 2, SPEC_NO_FULL = 3, SPEC_NO_OFF = 4, SPEC_NO_PLAIN = 5, SPEC_NO_PLAYER = 6, SPEC_NO_LOBBY = 7 };
+enum { SPEC_NO_VERSION = 1, SPEC_NO_DATA = 2, SPEC_NO_FULL = 3, SPEC_NO_OFF = 4, SPEC_NO_PLAIN = 5, SPEC_NO_PLAYER = 6, SPEC_NO_LOBBY = 7, SPEC_NO_MODS = 8 };
 #define SPEC_QUIET_NS 8000000000ull  /* silent this long: the spectator is gone / the host is gone */
 #define SPEC_ASK_NS 10000000000ull   /* no answer at all this long: nobody hosts there, or a release without spectators */
 #define SPEC_LAG_BLANKS (60u * 60u)   /* a spectator that has been there a minute and is still a minute behind is let go */
@@ -1260,10 +1260,20 @@ static uint32_t spec_check(const uint8_t *pkt, int n) {
     return spec_allowed() ? 0 : SPEC_NO_OFF;
 }
 
+/* (9 Dec 2026, the user: "spectating does not work") The set-up ends with the match's mods: {MOD_MARK, low, high},
+   the players' shared number when the match has the added characters (sModsShared), else 0. A spectator never
+   greeted the players the way they greet each other (mods_take), so it always computed the disc's game, while the
+   two players with the same mods fought with the added characters: another roster, another fight. Now a spectator
+   with the same number turns them on as well, and one with another number is told it cannot watch (SPEC_NO_MODS).
+   A spectator of an older release reads the set-up only up to the names and ignores this. */
 static void spec_setup_send(const struct sockaddr_in *to) {
-    uint32_t s[11 + 2 * NAME_LEN / 4] = {MAGIC, T_SPEC_SETUP, SPEC_VERSION, NET_VERSION, (uint32_t)sDelay, sRules, sSeed, sOpts[0], sOpts[1], 1, sLogN};
+    uint32_t s[11 + 2 * NAME_LEN / 4 + 3] = {MAGIC, T_SPEC_SETUP, SPEC_VERSION, NET_VERSION, (uint32_t)sDelay, sRules, sSeed, sOpts[0], sOpts[1], 1, sLogN};
+    unsigned long long mods = sModsShared ? mods_offer() : 0;
     memcpy(&s[11], sNames[0], NAME_LEN);
     memcpy(&s[11 + NAME_LEN / 4], sNames[1], NAME_LEN);
+    s[11 + 2 * NAME_LEN / 4] = MOD_MARK;
+    s[12 + 2 * NAME_LEN / 4] = (uint32_t)mods;
+    s[13 + 2 * NAME_LEN / 4] = (uint32_t)(mods >> 32);
     net_send(s, sizeof(s), to);
 }
 
@@ -1671,6 +1681,24 @@ static int spec_packet(const uint8_t *pkt, int n, const struct sockaddr_in *from
                 sSpecNo = SPEC_NO_VERSION;
                 return 1;
             }
+            { /* the match's mods (spec_setup_send): the same added characters as the players, or none */
+                uint32_t m[3] = {0, 0, 0};
+                unsigned long long theirs = 0;
+                if (n >= 44 + 2 * NAME_LEN + 12) {
+                    memcpy(m, pkt + 44 + 2 * NAME_LEN, 12);
+                }
+                if (m[0] == MOD_MARK) {
+                    theirs = (unsigned long long)m[1] | (unsigned long long)m[2] << 32;
+                }
+                if (theirs != 0 && theirs != mods_offer()) {
+                    fprintf(stderr, "bt3: net: the players have the added characters on and this copy's mods differ (%016llx, the match's %016llx): cannot watch\n",
+                            mods_offer(), theirs);
+                    sSpecNo = SPEC_NO_MODS;
+                    return 1;
+                }
+                sModsShared = theirs != 0;
+                fprintf(stderr, "bt3: net: watching: %s\n", sModsShared ? "the same mods as the players: added characters on" : "the disc's game (the players' match has no added characters)");
+            }
             sDelay = (int)s[2] < 0 || (int)s[2] > 30 ? 2 : (int)s[2];
             sRules = s[3];
             sSeed = s[4];
@@ -1784,6 +1812,9 @@ static const char *spec_no_text(int why) {
         return "That is the address of the player who joined, not of the host: spectators connect to the host.";
     case SPEC_NO_LOBBY:
         return "This match is a lobby's: join the lobby (its code, or its owner's address) to watch it.";
+    case SPEC_NO_MODS:
+        return "The players have the Super characters on and your characters are not the same as theirs: you cannot watch this "
+               "match. Everyone needs the same characters folder and the same release (turn on \"Undo character changes\" and restart).";
     default:
         return "The host's game is a different version: watching needs the same release as the host's.";
     }

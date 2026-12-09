@@ -441,6 +441,19 @@ static void font_picker(const char *label, PanelFont &pf, const char *tip) {
     ImGui::SetItemTooltip("%s", tip);
 }
 
+// (9 Dec 2026, the user: "sometimes the name comes very big") The picture's rectangle (gUiPresent*, gs_gpu.c) is in
+// the window's pixels, and these windows draw in its points: the same on Windows, but a Mac's Retina screen has two
+// pixels to a point since the window has the screen's real pixels (82b70ea), and the names over the health bars,
+// the stage and song names, the side bars and the save icon came out twice as large and in the wrong place.
+static inline float pres_k(int i) {
+    float k = i == 0 ? ImGui::GetIO().DisplayFramebufferScale.x : ImGui::GetIO().DisplayFramebufferScale.y;
+    return k > 0.0f ? k : 1.0f;
+}
+static inline float pres_x(void) { return (float)gUiPresentX / pres_k(0); }
+static inline float pres_y(void) { return (float)gUiPresentY / pres_k(1); }
+static inline float pres_w(void) { return (float)gUiPresentW / pres_k(0); }
+static inline float pres_h(void) { return (float)gUiPresentH / pres_k(1); }
+
 static void bars_draw(void) {
     if (!sBarsTried) {
         sBarsTried = 1;
@@ -451,15 +464,15 @@ static void bars_draw(void) {
         return;
     }
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    float y0 = (float)gUiPresentY, y1 = y0 + (float)gUiPresentH;
-    float bar = (float)gUiPresentX; // the width of each side
-    float trim = (float)gUiPresentH * sBarTrimShape;
+    float y0 = pres_y(), y1 = y0 + pres_h();
+    float bar = pres_x(); // the width of each side
+    float trim = pres_h() * sBarTrimShape;
     float u0 = 0.0f;
     if (trim > bar) { // a bar narrower than the border: the border's inner part
         u0 = 1.0f - bar / trim;
         trim = bar;
     }
-    float lx = (float)gUiPresentX, rx = lx + (float)gUiPresentW; // the picture's two edges
+    float lx = pres_x(), rx = lx + pres_w(); // the picture's two edges
     ImTextureRef tt((ImTextureID)(intptr_t)sBarTrim), ft((ImTextureID)(intptr_t)sBarFill);
     if (bar > trim) {
         dl->AddImage(ft, ImVec2(lx - bar, y0), ImVec2(lx - trim, y1), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
@@ -1307,7 +1320,16 @@ static int corner_mouse_event(const SDL_Event *ev) {
     return 0;
 }
 
+// 9 Dec 2026 (the user: "some buttons in the online lobby do not work"): the game's own menus (the lobby page) read
+// the mouse once a frame from SDL_GetMouseState, so a press that went down and up between two frames (a trackpad tap,
+// a quick click) was never seen. Every press is counted here as it happens, and Port_MenuPointerPoll takes the count.
+static SDL_AtomicInt sPtrPressL, sPtrPressR;
+static int quit_plate(float wx, float wy); // (below: the Yes / No plate of the question before closing at a window point)
+
 int Ui_Event(const SDL_Event *ev) {
+    if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        SDL_AddAtomicInt(ev->button.button == SDL_BUTTON_RIGHT ? &sPtrPressR : &sPtrPressL, ev->button.button == SDL_BUTTON_LEFT || ev->button.button == SDL_BUTTON_RIGHT ? 1 : 0);
+    }
     if (ev->type == SDL_EVENT_MOUSE_MOTION || ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev->type == SDL_EVENT_MOUSE_WHEEL) {
         sMouseSeen = SDL_GetTicks();
     } else if (ev->type == SDL_EVENT_KEY_DOWN || ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
@@ -1354,6 +1376,20 @@ int Ui_Event(const SDL_Event *ev) {
         return 1;
     }
     if (sQuit && PortQuit_Active()) { // game dialog: keyboard and controller operate its native Yes / No plates
+        // 9 Dec 2026 (the user: buttons that did not work; a click on No did nothing and went on to the page behind):
+        // the mouse too. Pointing at a plate moves the cursor there, a click on it presses it; a right click is No.
+        if ((ev->type == SDL_EVENT_MOUSE_MOTION || ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) && PortQuit_Ready()) {
+            int plate = ev->type == SDL_EVENT_MOUSE_MOTION ? quit_plate(ev->motion.x, ev->motion.y) : quit_plate(ev->button.x, ev->button.y);
+            if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev->button.button == SDL_BUTTON_RIGHT) {
+                PortQuit_Action(PORT_QUIT_CANCEL);
+            } else if (plate >= 0 && plate != PortQuit_Cursor()) {
+                say_quit_button(plate, 1);
+                PortQuit_Action(PORT_QUIT_MOVE);
+            } else if (plate >= 0 && ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev->button.button == SDL_BUTTON_LEFT) {
+                PortQuit_Action(PORT_QUIT_CONFIRM);
+            }
+            return 1;
+        }
         if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
             SDL_Scancode key = ev->key.scancode;
             if (key == SDL_SCANCODE_ESCAPE) { PortQuit_Action(PORT_QUIT_CANCEL); }
@@ -3007,8 +3043,8 @@ static bool save_icon_on(Uint64 now) {
 
 static void save_icon_draw(Uint64 now) {
     ImDrawList *dl = ImGui::GetForegroundDrawList();
-    float h = (float)gUiPresentH * 0.055f, w = h * 0.78f;
-    float x1 = (float)(gUiPresentX + gUiPresentW) - h * 0.6f, y1 = (float)(gUiPresentY + gUiPresentH) - h * 0.6f;
+    float h = pres_h() * 0.055f, w = h * 0.78f;
+    float x1 = (pres_x() + pres_w()) - h * 0.6f, y1 = (pres_y() + pres_h()) - h * 0.6f;
     float x0 = x1 - w, y0 = y1 - h;
     float a = sSaveEnd != 0 && now > sSaveEnd ? 1.0f - (float)(now - sSaveEnd) / 400.0f // fading
                                                : 0.7f + 0.3f * cosf((float)(now - sSaveFrom) * 0.006f); // saving: it pulses
@@ -3974,7 +4010,7 @@ static bool frame_build(void) {
         // Under each side's health bar (the game's 512 x 448 page: the bars end at about y 50). The left place is
         // side 0's, or this player's own side when the HUD's sides are swapped.
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
-        float sx = (float)gUiPresentW / 512.0f, sy = (float)gUiPresentH / 448.0f;
+        float sx = pres_w() / 512.0f, sy = pres_h() / 448.0f;
         float size = 15.0f * sy;
         ImFont *font = ImGui::GetFont();
         for (int place = 0; place < 2; place++) {
@@ -3988,8 +4024,8 @@ static bool frame_build(void) {
             // picture and sits at the edges or about the middle (gs_draw.c), and the name goes with it.
             float narrow = Port_IsWide() ? 1333.333f / (float)Port_AspectMilli() : 1.0f;
             float in = Port_HudLayout() == 2 ? 256.0f + (106.0f - 256.0f) * narrow : 106.0f * narrow;
-            float x = place == 0 ? (float)gUiPresentX + in * sx : (float)gUiPresentX + (512.0f - in) * sx - ts.x;
-            float y = (float)gUiPresentY + 56.0f * sy;
+            float x = place == 0 ? pres_x() + in * sx : pres_x() + (512.0f - in) * sx - ts.x;
+            float y = pres_y() + 56.0f * sy;
             for (int ox = -1; ox <= 1; ox++) {
                 for (int oy = -1; oy <= 1; oy++) {
                     if (ox != 0 || oy != 0) {
@@ -4054,15 +4090,15 @@ static bool frame_build(void) {
     if (overlay && gUiPresentW > 0 && gUiPresentH > 0) {
         /* Each name's rectangle is in the game's 512x448 pixels: map it through the picture's rectangle in the
            window (the letterbox gs_gpu.c just blitted into). */
-        float sx = (float)gUiPresentW / 512.0f;
-        float sy = (float)gUiPresentH / 448.0f;
+        float sx = pres_w() / 512.0f;
+        float sy = pres_h() / 448.0f;
         // Stage/song names belong to the game picture, behind settings and other windows,
         // including added names rendered while Menu font is Original.
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
 
         if (nameOn) {
             const FontName *fn = font_name(NF_STAGE, PortStages_Name(gUiNameIdx));
-            float x = (float)gUiPresentX + (float)gUiNameX * sx, y = (float)gUiPresentY + (float)gUiNameY * sy;
+            float x = pres_x() + (float)gUiNameX * sx, y = pres_y() + (float)gUiNameY * sy;
             if (fn != NULL) {
                 float kx = (float)gUiNameW * sx / 384.0f, ky = (float)gUiNameH * sy / 48.0f;
                 font_draw(dl, fn, x - 64.0f * kx, y + (1.5f - 14.0f) * ky, kx, ky, true);
@@ -4072,7 +4108,7 @@ static bool frame_build(void) {
         }
         if (songOn) {
             const FontName *fn = font_name(gUiSongLit ? NF_SONG_LIT : NF_SONG, PortSongs_Name(gUiSongIdx));
-            float x = (float)gUiPresentX + (float)gUiSongX * sx, y = (float)gUiPresentY + (float)gUiSongY * sy;
+            float x = pres_x() + (float)gUiSongX * sx, y = pres_y() + (float)gUiSongY * sy;
             if (fn != NULL) {
                 font_draw(dl, fn, x, y, (float)gUiSongW * sx / 512.0f, (float)gUiSongH * sy / 32.0f, false);
             } else {
@@ -4135,18 +4171,53 @@ extern "C" int Port_MenuPointerPoll(void) {
     lastY = my;
     left = (b & SDL_BUTTON_LMASK) != 0;
     right = (b & SDL_BUTTON_RMASK) != 0;
-    if (left && !wasLeft && sPtrX >= 0) {
+    // a press: one counted since the last poll (Ui_Event), or the button found down. Presses counted while no menu
+    // asked (a fight, another screen: more than a few frames since the last poll) are old and dropped.
+    {
+        static Uint64 lastPoll;
+        Uint64 now = SDL_GetTicks();
+        if (now - lastPoll > 150) {
+            SDL_SetAtomicInt(&sPtrPressL, 0);
+            SDL_SetAtomicInt(&sPtrPressR, 0);
+        }
+        lastPoll = now;
+    }
+    if ((SDL_SetAtomicInt(&sPtrPressL, 0) > 0 || (left && !wasLeft)) && sPtrX >= 0) {
         ev |= 2;
     }
-    if (right && !wasRight && sPtrX >= 0) {
+    if ((SDL_SetAtomicInt(&sPtrPressR, 0) > 0 || (right && !wasRight)) && sPtrX >= 0) {
         ev |= 4;
     }
     wasLeft = left;
     wasRight = right;
-    if (mine || sPtrX < 0) {
+    if (mine || sPtrX < 0 || sQuit) { // (the question before closing is the mouse's: nothing behind it is pressed)
         ev &= ~7;
     }
     return ev;
+}
+
+// The plate of the question before the game closes at a window point: 0 Yes, 1 No, -1 neither. The question is the
+// game's own (quit_dialog.c), drawn in its 512 x 448 picture: Yes about x 140..230, No 285..375, both y 296..346
+// (measured on the Mac, 9 Dec 2026), with a margin.
+static int quit_plate(float wx, float wy) {
+    SDL_Window *w = GsDraw_Window();
+    float dens;
+    float gx;
+    float gy;
+
+    if (w == NULL || gUiPresentW <= 0 || gUiPresentH <= 0) {
+        return -1;
+    }
+    dens = SDL_GetWindowPixelDensity(w);
+    if (dens <= 0.0f) {
+        dens = 1.0f;
+    }
+    gx = (wx * dens - (float)gUiPresentX) * 512.0f / (float)gUiPresentW;
+    gy = (wy * dens - (float)gUiPresentY) * 448.0f / (float)gUiPresentH;
+    if (gy < 288.0f || gy > 354.0f) {
+        return -1;
+    }
+    return gx >= 128.0f && gx <= 242.0f ? 0 : gx >= 272.0f && gx <= 388.0f ? 1 : -1;
 }
 extern "C" int Port_MenuPointerX(void) { return sPtrX; }
 extern "C" int Port_MenuPointerY(void) { return sPtrY; }
