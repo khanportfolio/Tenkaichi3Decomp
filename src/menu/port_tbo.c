@@ -2467,6 +2467,7 @@ extern void Mm_PairDrawFrac(f32 x, f32 feet, f32 h, s32 *ready0, s32 *ready1);
 extern int Port_MenuPointerPoll(void);
 extern f32 cosf(f32 x); /* (the C library's: no math.h in the game's files) */
 extern f32 sinf(f32 x);
+extern f32 sqrtf(f32 x);
 extern int Port_MenuPointerX(void);
 extern int Port_MenuPointerY(void);
 extern int PortVoice_Mode(void);
@@ -3004,12 +3005,13 @@ static void Lb_Focus(s32 it) {
     }
 }
 
-/* The players standing: in 3D when the models are in (src/menu/port_modmgr.c), their pictures until then. */
+/* The players standing: in 3D when the models are in (src/menu/port_modmgr.c), their pictures until then. (10 Dec 2026:
+   in an online lobby too while it waits, as the duel's select stands them; lobby_3d_online=0 back to the pictures) */
 static void Lb_Squad(void) {
     PortLobbyView *v = &sTbLv;
     s32 want[2];
     s32 k;
-    s32 on = Port_Setting("lobby_3d", 1) != 0 && v->state == 2 && !Port_NetSession() && sTb->mode == TB_LOBBY && !sTb->leaving;
+    s32 on = Port_Setting("lobby_3d", 1) != 0 && v->state == 2 && (!Port_NetSession() || (v->phase == 0 && Port_Setting("lobby_3d_online", 1) != 0)) && sTb->mode == TB_LOBBY && !sTb->leaving;
 
     sLb3d[0] = 0;
     sLb3d[1] = 0;
@@ -3077,6 +3079,34 @@ static void Lb_Signal(f32 x, f32 y1) {
 }
 
 int gPortLobbyPageShown; /* (read by port/src/gs/ui.cpp: the old mic badge is not drawn over this page) */
+
+/* A Dragon Ball that floats and shines (cx, cy, r: the mockup's pixels): its glow breathing behind it, a shadow
+   under it, a light sliding over its top and a star of light now and then. */
+static u32 sLbTick;
+static void Lb_Ball(f32 cx, f32 cy, f32 r, s32 pic, f32 power, f32 t) {
+    f32 bob = 1.8f * sinf(t * 2.4f);
+    f32 pulse = 0.5f + 0.5f * sinf(t * 4.2f);
+    f32 spark = sinf(t * 1.7f);
+    f32 rx = Lb_X(cx + r) - Lb_X(cx);
+    f32 ry = Lb_Y(cy + r) - Lb_Y(cy);
+    f32 sx;
+    f32 sy;
+    f32 sl;
+
+    Ps_Disc(Lb_X(cx), Lb_Y(cy + bob), ry * (1.45f + 0.25f * pulse), Ps_Rgba(0xFF, 0xD0, 0x50, (s32)((0x30 + 0x38 * pulse) * power)), Ps_Rgba(0xFF, 0x80, 0x10, 0x00));
+    Lb_Ellipse(Lb_X(cx), Lb_Y(cy + r + 3.0f), rx * 0.75f, ry * 0.16f, Ps_Rgba(0x40, 0x18, 0x00, 0x40), Ps_Rgba(0x40, 0x18, 0x00, 0x00));
+    Ps_Sprite(pic, Lb_X(cx - r), Lb_Y(cy - r + bob), Lb_X(cx + r), Lb_Y(cy + r + bob), 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, 0x80);
+    Ps_Disc(Lb_X(cx - r * 0.34f + r * 0.12f * sinf(t * 1.3f)), Lb_Y(cy - r * 0.42f + bob), ry * 0.22f, Ps_Rgba(0xFF, 0xFF, 0xF0, (s32)(0x50 * power)), Ps_Rgba(0xFF, 0xFF, 0xF0, 0x00));
+    if (spark > 0.6f) { /* the twinkle */
+        u32 c = Ps_Rgba(0xFF, 0xFF, 0xE0, (s32)(0x80 * power * (spark - 0.6f) / 0.4f));
+
+        sx = Lb_X(cx + r * 0.55f);
+        sy = Lb_Y(cy - r * 0.55f + bob);
+        sl = ry * 0.6f * (spark - 0.6f) / 0.4f;
+        Ps_Quad(sx - sl, sy - 0.5f, sx + sl, sy - 0.5f, sx - sl, sy + 0.5f, sx + sl, sy + 0.5f, c, c, c, c);
+        Ps_Quad(sx - 0.5f, sy - sl, sx + 0.5f, sy - sl, sx - 0.5f, sy + sl, sx + 0.5f, sy + sl, c, c, c, c);
+    }
+}
 
 static void Lb_Draw(void) {
     PortLobbyView *v = &sTbLv;
@@ -3235,6 +3265,13 @@ static void Lb_Draw(void) {
     /* START */
     Lb_Focus(LBI_START);
     Lb_BoxPic(LBI_START, TBO_LB2_START, Lb_StartAct() == LB_ACT_START && !Tb_LobbyCanStart() ? 0x68 : 0x80);
+    { /* (10 Dec 2026, the user: "the dragon balls should come good and blinking, like 3D") */
+        f32 t = (f32)(sLbTick++) / 60.0f;
+        s32 can = !(Lb_StartAct() == LB_ACT_START && !Tb_LobbyCanStart());
+
+        Lb_Ball(1015.5f, 629.5f, 26.0f, MM2_BALL_LIT_4, can ? 1.0f : 0.45f, t);
+        Lb_Ball(1243.0f, 629.5f, 26.0f, MM2_BALL_LIT_7, can ? 1.0f : 0.45f, t + 1.3f);
+    }
 }
 
 /* One line of what happened (a note, or "Name: chat"), for the chat panel. */
@@ -3370,6 +3407,9 @@ static void Lb_DrawText(void) {
         f32 dx = it == LBI_P1 ? 0.0f : 344.0f;
 
         i = Lb_Place(it);
+        if (it == LBI_P2 && sTb->lbRules) { /* (under the rules window: its words would show through) */
+            continue;
+        }
         if (v->taken[i]) {
             Lb_Txt(397.0f + dx, 122.0f, it == LBI_P1 ? "P1" : "P2", 0.6f, 0.0f, 1, LB_GOLD);
             Lb_Txt(490.0f + dx, 113.0f, v->name[i], 0.63f, 130.0f, 1, LB_WHITE);
@@ -3540,6 +3580,15 @@ lb_start:
 
 /* The rules window's rows under the mouse (the page's old right side): a rule 0..8, a button LB_BTN + k, -1 none;
    *outside 1 when the pointer is off the window. */
+/* (10 Dec 2026, the user's design) the rules window on the right, in the mockup's pixels: a crown and RULES, nine
+   rows with an icon each (the chosen one gold with its arrows), Start Match and Ready, Chat under them */
+#define LB_RW_X0 795.0f
+#define LB_RW_X1 1262.0f
+#define LB_RW_Y0 104.0f
+#define LB_RW_Y1 556.0f
+#define LB_RW_TOP 156.0f /* the first row */
+#define LB_RW_ROW 33.0f
+#define LB_RW_H 30.0f
 static f32 Tb_LobbyRuleY(s32 i);
 static void Tb_LobbyBtnBox(s32 k, f32 *x0, f32 *y0, f32 *x1, f32 *y1);
 static s32 Lb_RulesHit(s32 *outside) {
@@ -3560,11 +3609,11 @@ static s32 Lb_RulesHit(s32 *outside) {
     }
     x = ((f32)px - ax) * 512.0f / (bx - ax);
     y = ((f32)py - ay) * 448.0f / (by - ay);
-    *outside = x < 252.0f || x > 508.0f || y < 96.0f || y > 322.0f;
+    *outside = x < Lb_X(LB_RW_X0) || x > Lb_X(LB_RW_X1) || y < Lb_Y(LB_RW_Y0) || y > Lb_Y(LB_RW_Y1);
     for (i = 0; i < LB_RULES; i++) {
         f32 ry = Tb_LobbyRuleY(i);
 
-        if (x >= 264.0f && x <= 496.0f && y >= ry - 1.0f && y <= ry + 14.0f) {
+        if (x >= Lb_X(LB_RW_X0 + 8.0f) && x <= Lb_X(LB_RW_X1 - 8.0f) && y >= ry && y <= ry + Lb_Y(LB_RW_H)) {
             return i;
         }
     }
@@ -3596,14 +3645,164 @@ extern void Port_LobbyFighterSet(int idPlus1);
 extern const char *Port_FighterNameEn(int chara);
 extern const char *Port_StageNameEn(int stage);
 
+/* (9 Dec 2026, the user's design) The lobby's player selection: race tabs over a grid of faces, the one under the
+   cursor large on the right with the game's own numbers for it (health, ki at the start, blast stocks: the table the
+   battle reads, BtlMemberParam in common file 2 at header word 8, with a package's own numbers over it, as the battle
+   takes them) and its other forms. The disc has no attack or defence numbers and no move names as text (the skill
+   list draws them as pictures), so neither is shown. The races and the forms are tables of this file. */
+/* each disc fighter's race: S Saiyan, E Earthling, N Namekian, A Android, M Majin, O others */
+static const char kLbFsRace[] =
+    "SSSSSSSSSSSSSSSSSSSSSSNNNEEEESSSSSSSSSSSSSSSSSSSSSSSSSSEEEOO"
+    "EOOSEEEEEEASSSSSSSSOSSOOOOOOOOOOOOOOOOOOAAAAAAAAAAOOMMMMMMOO"
+    "OSSNNOOOAAASSSOOOOOOOOOOAOOOEAEOOOONAEESS"
+    ;
+/* the first fighter of each one's transformations (its forms are the ones with the same first) */
+static const u8 kLbFsFirst[161] = {
+    0, 1, 1, 3, 3, 3, 3, 7, 7, 7, 7, 11, 12, 13, 14, 14, 14, 17, 17, 17,
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 29, 31, 31, 31, 34, 34, 34, 37, 34, 39,
+    39, 41, 41, 41, 44, 44, 46, 46, 48, 48, 48, 51, 51, 53, 54, 55, 56, 57, 58, 59,
+    60, 61, 62, 63, 64, 64, 66, 66, 68, 69, 70, 71, 71, 73, 73, 75, 75, 77, 77, 79,
+    80, 80, 82, 82, 84, 85, 86, 87, 88, 89, 90, 91, 91, 91, 91, 91, 96, 97, 98, 99,
+    100, 101, 102, 103, 104, 105, 106, 107, 107, 109, 110, 111, 112, 113, 114, 114, 114, 117, 118, 118,
+    120, 121, 121, 123, 123, 125, 126, 126, 128, 129, 129, 131, 131, 131, 134, 135, 135, 137, 137, 139,
+    140, 140, 140, 140, 144, 145, 146, 147, 148, 149, 150, 151, 152, 152, 154, 155, 156, 157, 158, 159,
+    159,
+};
+
+extern int Port_CharaBase(int chara);                    /* plat_charas.c: an added character's base; others as they are */
+extern int Port_CharaStat(int chara, int which, int value); /* plat_charas.c: a package's number, else `value` */
+
+#define LB_FS_COLS 12
+#define LB_FS_GX0 52.0f /* (mockup pixels) the grid */
+#define LB_FS_GX1 842.0f
+#define LB_FS_GY0 148.0f
+#define LB_FS_GY1 606.0f
+#define LB_FS_CH 57.0f /* a row's height */
+
+static s32 sLbFsRace;      /* the tab: 0 all, 1 Saiyan, 2 Earthling, 3 Namekian, 4 Android, 5 Majin, 6 others */
+static s32 sLbFsList[512]; /* the tab's fighters (the disc's 0..160, the added ones from 198) */
+static s32 sLbFsCount;
+static u32 sLbFsSeed = 0x2545F491u; /* (Random: this page's own numbers, not the game's) */
+static const char *const kLbFsTab[7] = {"ALL", "SAIYAN", "EARTHLING", "NAMEKIAN", "ANDROID", "MAJIN", "OTHERS"};
+
+static s32 Lb_FsBase(s32 id) {
+    return id >= 198 ? Port_CharaBase(id) : id;
+}
+
+static s32 Lb_FsRaceOf(s32 id) {
+    s32 b = Lb_FsBase(id);
+
+    if (b < 0 || b >= 161) {
+        return 6;
+    }
+    switch (kLbFsRace[b]) {
+    case 'S':
+        return 1;
+    case 'E':
+        return 2;
+    case 'N':
+        return 3;
+    case 'A':
+        return 4;
+    case 'M':
+        return 5;
+    default:
+        return 6;
+    }
+}
+
+static u32 Lb_FsRaceColor(s32 race, s32 a) {
+    switch (race) {
+    case 1:
+        return Ps_Rgba(0xFF, 0xC0, 0x30, a);
+    case 2:
+        return Ps_Rgba(0x40, 0xA8, 0xFF, a);
+    case 3:
+        return Ps_Rgba(0x40, 0xE0, 0x70, a);
+    case 4:
+        return Ps_Rgba(0xB0, 0xB8, 0xD0, a);
+    case 5:
+        return Ps_Rgba(0xFF, 0x60, 0xC8, a);
+    default:
+        return Ps_Rgba(0xFF, 0xD8, 0x40, a);
+    }
+}
+
+static void Lb_FsFilter(void) {
+    s32 n = 161 + Port_CharaCount();
+    s32 i;
+
+    sLbFsCount = 0;
+    for (i = 0; i < n && sLbFsCount < 512; i++) {
+        s32 id = i < 161 ? i : 198 + (i - 161);
+
+        if (sLbFsRace == 0 || Lb_FsRaceOf(id) == sLbFsRace) {
+            sLbFsList[sLbFsCount++] = id;
+        }
+    }
+}
+
+/* (10 Dec 2026, the user's design) The map page: tabs (all, Earth, planets, tournament arenas, special and added
+   places) over a grid of the maps' pictures with their names, the one under the cursor large on the right with its
+   kind of place and time of day (from its name where it says it). */
+static s32 sLbMpCat;       /* the tab: 0 all, 1 Earth, 2 planet, 3 tournament, 4 special */
+static s32 sLbMpList[256]; /* the tab's maps: -1 the players choose, the disc's 0..34, the added ones from 36 */
+static s32 sLbMpCount;
+static const char *const kLbMpTab[5] = {"ALL", "EARTH", "PLANET", "TOURNAMENT", "SPECIAL"};
+/* each disc map's tab: E Earth, P planet, T tournament, S special */
+static const char kLbMpCatOf[] = "EEPPTSTPSEEEEPESPESEEEEEEEETTEEEEEP";
+static const char *const kLbMpEnv[35] = {
+    "WASTELAND", "ROCKY CANYON", "NAMEK", "NAMEK (EXPLODING)", "TOURNAMENT ARENA", "SKY PALACE", "TOURNAMENT ARENA",
+    "SACRED WORLD", "ENDLESS WHITE VOID", "CITY", "MOUNTAINS", "ISLANDS AND SEA", "ISLAND", "ALIEN PLANET", "ICE",
+    "RUINED WORLD", "SPACE", "VILLAGE", "UNDERWORLD", "DESERT", "CASTLE TOWN", "TOWER", "FOREST", "WASTELAND",
+    "WASTELAND", "ROCKY CANYON", "ROCKY CANYON", "TOURNAMENT ARENA", "TOURNAMENT ARENA", "CITY", "CITY", "DESERT",
+    "DESERT", "MOUNTAINS", "ALIEN PLANET",
+};
+
+static s32 Lb_MpCatOf(s32 id) {
+    if (id < 0) {
+        return 0;
+    }
+    if (id >= 35) {
+        return 4;
+    }
+    switch (kLbMpCatOf[id]) {
+    case 'E':
+        return 1;
+    case 'P':
+        return 2;
+    case 'T':
+        return 3;
+    default:
+        return 4;
+    }
+}
+
+static void Lb_MpFilter(void) {
+    s32 n = 1 + 35 + PortStages_Count();
+    s32 i;
+
+    sLbMpCount = 0;
+    for (i = 0; i < n && sLbMpCount < 256; i++) {
+        s32 id = i == 0 ? -1 : i <= 35 ? i - 1 : i;
+
+        if (sLbMpCat == 0 || (id >= 0 && Lb_MpCatOf(id) == sLbMpCat)) {
+            sLbMpList[sLbMpCount++] = id;
+        }
+    }
+}
+
 static s32 Lb_PickCount(void) {
-    return sTb->lbPick == 1 ? 161 + Port_CharaCount() : 1 + 35 + PortStages_Count();
+    return sTb->lbPick == 1 ? sLbFsCount : sLbMpCount;
 }
 
 /* The fighter's id (the disc's 0..160, the added ones from 198), or the stage's (-1 the players choose). */
 static s32 Lb_PickId(s32 i) {
     if (sTb->lbPick == 1) {
-        return i < 161 ? i : 198 + (i - 161);
+        return i >= 0 && i < sLbFsCount ? sLbFsList[i] : 0;
+    }
+    if (i >= 0 && i < sLbMpCount) {
+        return sLbMpList[i];
     }
     return i == 0 ? -1 : i <= 35 ? i - 1 : i;
 }
@@ -3650,6 +3849,13 @@ static void Lb_PickOpen(s32 kind) {
     sTb->lbPick = kind;
     sTb->lbPickTop = 0;
     sTb->lbPickCur = 0;
+    if (kind == 1) { /* (every fighter first) */
+        sLbFsRace = 0;
+        Lb_FsFilter();
+    } else {
+        sLbMpCat = 0;
+        Lb_MpFilter();
+    }
     n = Lb_PickCount();
     for (i = 0; i < n; i++) { /* (on what is chosen now) */
         if ((kind == 1 && Lb_PickId(i) == Port_LobbyFighter() - 1) || (kind == 2 && Lb_PickId(i) == v->stage)) {
@@ -3690,7 +3896,16 @@ static void Lb_PickChoose(s32 i) {
     sTb->lbPick = 0;
 }
 
+static void Lb_FsUpdate(s32 live);
+static void Lb_MpUpdate(s32 live);
+
 static void Lb_PickUpdate(s32 live) {
+    if (sTb->lbPick == 1) {
+        Lb_FsUpdate(live);
+        return;
+    }
+    Lb_MpUpdate(live);
+    return;
     Pad *pad = &gPad[0];
     s32 n = Lb_PickCount();
     s32 cols = Lb_PickCols();
@@ -3763,7 +3978,16 @@ static void Lb_Frame(f32 x0, f32 y0, f32 x1, f32 y1, f32 t, u32 c) {
     Ps_Quad(x1, y0, x1 + t, y0, x1, y1, x1 + t, y1, c, c, c, c);
 }
 
+static void Lb_FsDraw(void);
+static void Lb_MpDraw(void);
+
 static void Lb_PickDraw(void) {
+    if (sTb->lbPick == 1) {
+        Lb_FsDraw();
+        return;
+    }
+    Lb_MpDraw();
+    return;
     PortLobbyView *v = &sTbLv;
     s32 n = Lb_PickCount();
     s32 i;
@@ -3803,7 +4027,16 @@ static void Lb_PickDraw(void) {
     }
 }
 
+static void Lb_FsDrawText(void);
+static void Lb_MpDrawText(void);
+
 static void Lb_PickDrawText(void) {
+    if (sTb->lbPick == 1) {
+        Lb_FsDrawText();
+        return;
+    }
+    Lb_MpDrawText();
+    return;
     static char line[96];
     PortLobbyView *v = &sTbLv;
     s32 n = Lb_PickCount();
@@ -3855,6 +4088,900 @@ static void Lb_PickDrawText(void) {
     Ps_Text(Lb_X(640.0f), Ps_TextTop(Lb_Y(628.0f), 0.8f), line, 0.8f, Lb_X(1100.0f) - Lb_X(180.0f), 1);
     Ps_Text(Lb_X(640.0f), Ps_TextTop(Lb_Y(668.0f), 0.36f), "CROSS OR CLICK: CHOOSE      TRIANGLE OR RIGHT CLICK: BACK", 0.36f, 0.0f, 3);
     Ps_Align(0);
+}
+
+
+/* ---- the map page (Lb_Mp*: its tabs and list are above Lb_PickCount) ---- */
+#define LB_MP_COLS 6
+#define LB_MP_GX0 44.0f
+#define LB_MP_GX1 848.0f
+#define LB_MP_GY0 150.0f
+#define LB_MP_GY1 612.0f
+#define LB_MP_CH 92.0f
+
+static s32 Lb_MpRows(void) {
+    return (s32)((LB_MP_GY1 - LB_MP_GY0) / LB_MP_CH);
+}
+
+static s32 Lb_MpBox(s32 i, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
+    f32 cw = (LB_MP_GX1 - LB_MP_GX0) / (f32)LB_MP_COLS;
+    s32 row = i / LB_MP_COLS - sTb->lbPickTop;
+    f32 mx = LB_MP_GX0 + cw * (f32)(i % LB_MP_COLS);
+    f32 my = LB_MP_GY0 + LB_MP_CH * (f32)row;
+
+    *x0 = Lb_X(mx + 4.0f);
+    *x1 = Lb_X(mx + cw - 4.0f);
+    *y0 = Lb_Y(my + 4.0f);
+    *y1 = Lb_Y(my + LB_MP_CH - 4.0f);
+    return row >= 0 && row < Lb_MpRows();
+}
+
+static void Lb_MpTabBox(s32 t, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
+    static const f32 kA[5] = {72.0f, 182.0f, 322.0f, 462.0f, 640.0f};
+    static const f32 kB[5] = {172.0f, 312.0f, 452.0f, 630.0f, 780.0f};
+
+    *x0 = Lb_X(kA[t]);
+    *x1 = Lb_X(kB[t]);
+    *y0 = Lb_Y(100.0f);
+    *y1 = Lb_Y(134.0f);
+}
+
+/* A star of five points (the mockup's pixels): the Special tab's mark. */
+static void Lb_Star(f32 cx, f32 cy, f32 r, u32 c) {
+    s32 k;
+
+    for (k = 0; k < 5; k++) {
+        f32 ao = (-90.0f + 72.0f * (f32)k) * 0.0174533f;
+        f32 a0 = (-90.0f - 36.0f + 72.0f * (f32)k) * 0.0174533f;
+        f32 a1 = (-90.0f + 36.0f + 72.0f * (f32)k) * 0.0174533f;
+        f32 ri = r * 0.45f;
+
+        Ps_Quad(Lb_X(cx), Lb_Y(cy), Lb_X(cx + cosf(a0) * ri), Lb_Y(cy + sinf(a0) * ri), Lb_X(cx + cosf(a1) * ri), Lb_Y(cy + sinf(a1) * ri),
+                Lb_X(cx + cosf(ao) * r), Lb_Y(cy + sinf(ao) * r), c, c, c, c);
+    }
+}
+
+/* What a map's name says of its time of day, else its own. */
+static const char *Lb_MpTime(s32 id, const char *name) {
+    s32 n;
+    s32 i;
+
+    if (name != NULL) {
+        for (n = 0; name[n] != 0; n++) {
+        }
+        for (i = 0; i + 3 <= n; i++) {
+            const char *p = name + i;
+
+            if (p[0] == 'N' && p[1] == 'i' && p[2] == 'g') {
+                return "NIGHT";
+            }
+            if (p[0] == 'E' && p[1] == 'v' && p[2] == 'e') {
+                return "EVENING";
+            }
+            if (p[0] == 'N' && p[1] == 'o' && p[2] == 'o') {
+                return "NOON";
+            }
+            if (p[0] == 'D' && p[1] == 'a' && p[2] == 'y') {
+                return "DAY";
+            }
+        }
+    }
+    if (id == 8) {
+        return "TIMELESS";
+    }
+    if (id == 16 || id == 18) {
+        return "ALWAYS DARK";
+    }
+    return id >= 35 ? "-" : "DAY";
+}
+
+static void Lb_MpUpdate(s32 live) {
+    Pad *pad = &gPad[0];
+    s32 n = sLbMpCount;
+    s32 rows = Lb_MpRows();
+    s32 cur = sTb->lbPickCur;
+    s32 ev = Port_MenuPointerPoll();
+    s32 hit = -1;
+    s32 tab = -1;
+    s32 newTab = -1;
+    s32 i;
+    f32 mx;
+    f32 my;
+
+    Ps_Prompt(0, "Select");
+    Ps_Prompt(4, "Back");
+    Ps_Prompt(2, "Random");
+    if (!live) {
+        return;
+    }
+    if (sTbLv.phase != 0 || !sTbLv.owner) { /* (a match began; or no longer the leader) */
+        sTb->lbPick = 0;
+        return;
+    }
+    sLbFsSeed = sLbFsSeed * 1103515245u + 12345u;
+    if (cur >= n) {
+        cur = n > 0 ? n - 1 : 0;
+    }
+    if (Lb_Pointer(&mx, &my)) {
+        for (i = 0; i < n; i++) {
+            f32 x0;
+            f32 y0;
+            f32 x1;
+            f32 y1;
+
+            if (Lb_MpBox(i, &x0, &y0, &x1, &y1) && mx >= x0 && mx <= x1 && my >= y0 && my <= y1) {
+                hit = i;
+            }
+        }
+        for (i = 0; i < 5; i++) {
+            f32 x0;
+            f32 y0;
+            f32 x1;
+            f32 y1;
+
+            Lb_MpTabBox(i, &x0, &y0, &x1, &y1);
+            if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) {
+                tab = i;
+            }
+        }
+    }
+    if ((ev & 1) && hit >= 0) {
+        cur = hit;
+    }
+    if (n > 0) {
+        if (pad->gameRepeat & (PADG_RIGHT | PADG_RIGHT2)) {
+            cur = (cur + 1) % n;
+            Snd_PlaySe(1, 0);
+        } else if (pad->gameRepeat & (PADG_LEFT | PADG_LEFT2)) {
+            cur = (cur + n - 1) % n;
+            Snd_PlaySe(1, 0);
+        } else if (pad->gameRepeat & (PADG_DOWN | PADG_DOWN2)) {
+            cur = cur + LB_MP_COLS < n ? cur + LB_MP_COLS : cur % LB_MP_COLS;
+            Snd_PlaySe(1, 0);
+        } else if (pad->gameRepeat & (PADG_UP | PADG_UP2)) {
+            s32 last = ((n - 1) / LB_MP_COLS) * LB_MP_COLS + cur % LB_MP_COLS;
+
+            cur = cur - LB_MP_COLS >= 0 ? cur - LB_MP_COLS : last < n ? last : last - LB_MP_COLS;
+            Snd_PlaySe(1, 0);
+        }
+    }
+    if (pad->gamePressed & PADG_L1) {
+        newTab = (sLbMpCat + 4) % 5;
+    } else if (pad->gamePressed & PADG_R1) {
+        newTab = (sLbMpCat + 1) % 5;
+    } else if ((ev & 2) && tab >= 0) {
+        newTab = tab;
+    }
+    if (newTab >= 0 && newTab != sLbMpCat) {
+        s32 id = n > 0 ? sLbMpList[cur] : -2;
+
+        sLbMpCat = newTab;
+        Lb_MpFilter();
+        n = sLbMpCount;
+        cur = 0;
+        for (i = 0; i < n; i++) {
+            if (sLbMpList[i] == id) {
+                cur = i;
+            }
+        }
+        sTb->lbPickTop = 0;
+        Snd_PlaySe(1, 0);
+        ev &= ~2;
+    }
+    if ((pad->gamePressed & PADG_TRIANGLE) && n > 0) { /* Random */
+        cur = (s32)((sLbFsSeed >> 8) % (u32)n);
+        Snd_PlaySe(1, 0);
+    }
+    sTb->lbPickCur = cur;
+    if (cur / LB_MP_COLS < sTb->lbPickTop) {
+        sTb->lbPickTop = cur / LB_MP_COLS;
+    } else if (cur / LB_MP_COLS >= sTb->lbPickTop + rows) {
+        sTb->lbPickTop = cur / LB_MP_COLS - rows + 1;
+    }
+    if ((ev & 2) && hit >= 0) {
+        Lb_PickChoose(hit);
+    } else if ((pad->gamePressed & PADG_CROSS) && n > 0) {
+        Lb_PickChoose(cur);
+    } else if ((pad->gamePressed & PADG_CIRCLE) || (ev & 4)) {
+        Snd_PlaySe(1, 2);
+        sTb->lbPick = 0;
+    }
+}
+
+static void Lb_MpDraw(void) {
+    s32 n = sLbMpCount;
+    s32 cur = sTb->lbPickCur < n ? sTb->lbPickCur : 0;
+    s32 id = n > 0 ? sLbMpList[cur] : -2;
+    f32 l = Ps_Left();
+    f32 t = (f32)(sLbTick++) / 60.0f;
+    s32 i;
+
+    Ps_Rect(l, 0.0f, 512.0f - l, 448.0f, Ps_Rgba(0x08, 0x10, 0x3C, 0x6C), Ps_Rgba(0x02, 0x06, 0x1C, 0x78));
+    /* the title's plate and its Dragon Ball */
+    Ps_Quad(Lb_X(84.0f), Lb_Y(26.0f), Lb_X(620.0f), Lb_Y(26.0f), Lb_X(58.0f), Lb_Y(86.0f), Lb_X(594.0f), Lb_Y(86.0f),
+            Ps_Rgba(0x10, 0x30, 0x90, 0x70), Ps_Rgba(0x04, 0x10, 0x40, 0x40), Ps_Rgba(0x10, 0x30, 0x90, 0x70), Ps_Rgba(0x04, 0x10, 0x40, 0x10));
+    Ps_Quad(Lb_X(58.0f), Lb_Y(84.0f), Lb_X(620.0f), Lb_Y(84.0f), Lb_X(56.0f), Lb_Y(87.0f), Lb_X(618.0f), Lb_Y(87.0f),
+            Ps_Rgba(0x60, 0xD0, 0xFF, 0x80), Ps_Rgba(0x60, 0xD0, 0xFF, 0x00), Ps_Rgba(0x60, 0xD0, 0xFF, 0x80), Ps_Rgba(0x60, 0xD0, 0xFF, 0x00));
+    Lb_Ball(66.0f, 56.0f, 30.0f, MM2_BALL_LIT_4, 1.0f, t);
+    /* the left panel: tabs and grid */
+    Ps_Rect(Lb_X(30.0f), Lb_Y(140.0f), Lb_X(862.0f), Lb_Y(652.0f), Ps_Rgba(0x0C, 0x1A, 0x50, 0x64), Ps_Rgba(0x06, 0x0C, 0x2C, 0x6C));
+    Lb_Frame(Lb_X(30.0f), Lb_Y(140.0f), Lb_X(862.0f), Lb_Y(652.0f), 1.0f, Ps_Rgba(0x40, 0x98, 0xFF, 0x68));
+    for (i = 0; i < 5; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+        f32 a;
+
+        Lb_MpTabBox(i, &x0, &y0, &x1, &y1);
+        if (i == sLbMpCat) {
+            Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x50, 0xC0, 0xFF, 0x80), Ps_Rgba(0x10, 0x60, 0xE0, 0x80));
+            Lb_Frame(x0, y0, x1, y1, 0.6f, Ps_Rgba(0xC0, 0xF0, 0xFF, 0x80));
+        } else {
+            Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x14, 0x24, 0x60, 0x58), Ps_Rgba(0x0A, 0x14, 0x3C, 0x58));
+            Lb_Frame(x0, y0, x1, y1, 0.5f, Ps_Rgba(0x40, 0x84, 0xE0, 0x40));
+        }
+        a = i == 1 ? 182.0f : i == 2 ? 322.0f : i == 3 ? 462.0f : 640.0f;
+        if (i == 1) {
+            Lb_Pic(TBO_LB2_I_GLOBE, a + 10.0f, 105.0f, a + 34.0f, 129.0f, 0x80);
+        } else if (i == 2) {
+            Ps_Disc(Lb_X(a + 22.0f), Lb_Y(117.0f), Lb_Y(10.0f), Ps_Rgba(0xB0, 0x90, 0xFF, 0x80), Ps_Rgba(0x50, 0x30, 0xC0, 0x80));
+            Ps_Rect(Lb_X(a + 8.0f), Lb_Y(116.0f), Lb_X(a + 36.0f), Lb_Y(118.5f), Ps_Rgba(0xE0, 0xD8, 0xFF, 0x80), Ps_Rgba(0xE0, 0xD8, 0xFF, 0x80));
+        } else if (i == 3) {
+            Lb_Pic(TBO_LB2_R_RANK, a + 8.0f, 103.0f, a + 36.0f, 131.0f, 0x80);
+        } else if (i == 4) {
+            Lb_Star(a + 22.0f, 117.0f, 12.0f, Ps_Rgba(0xFF, 0xD0, 0x30, 0x80));
+        }
+    }
+    for (i = 0; i < n; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+        f32 nb;
+        s32 sid = sLbMpList[i];
+
+        if (!Lb_MpBox(i, &x0, &y0, &x1, &y1)) {
+            continue;
+        }
+        nb = y1 - Lb_Y(22.0f) + Lb_Y(0.0f);
+        Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x14, 0x24, 0x60, 0x78), Ps_Rgba(0x08, 0x10, 0x34, 0x78));
+        if (sid >= 0) {
+            Ps_Sprite(TBO_STAGE_BASE + sid, x0 + 1.0f, y0 + 1.0f, x1 - 1.0f, nb, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, 0x80);
+        } else {
+            Ps_Rect(x0 + 1.0f, y0 + 1.0f, x1 - 1.0f, nb, Ps_Rgba(0x30, 0x60, 0xC0, 0x80), Ps_Rgba(0x10, 0x28, 0x70, 0x80));
+            Lb_Ball(LB_MP_GX0 + (LB_MP_GX1 - LB_MP_GX0) / (f32)LB_MP_COLS * ((f32)(i % LB_MP_COLS) + 0.5f),
+                    LB_MP_GY0 + LB_MP_CH * (f32)(i / LB_MP_COLS - sTb->lbPickTop) + 36.0f, 20.0f, MM2_BALL_LIT_1, 0.8f, t);
+        }
+        Ps_Rect(x0, nb, x1, y1, Ps_Rgba(0x06, 0x0E, 0x30, 0x7C), Ps_Rgba(0x04, 0x08, 0x20, 0x7C));
+        if (i == cur) {
+            Lb_Frame(x0 - 1.5f, y0 - 1.5f, x1 + 1.5f, y1 + 1.5f, 2.0f, Ps_Rgba(0xFF, 0xC8, 0x30, 0x50));
+            Lb_Frame(x0, y0, x1, y1, 1.3f, Ps_Rgba(0xFF, 0xE8, 0x60, 0x80));
+        } else if (sid == sTbLv.stage) {
+            Lb_Frame(x0, y0, x1, y1, 1.0f, Ps_Rgba(0x50, 0xE0, 0x70, 0x80));
+        } else {
+            Lb_Frame(x0, y0, x1, y1, 0.5f, Ps_Rgba(0x50, 0x90, 0xF0, 0x50));
+        }
+    }
+    { /* the scroll bar */
+        s32 rowsAll = (n + LB_MP_COLS - 1) / LB_MP_COLS;
+        f32 t0 = Lb_Y(LB_MP_GY0 + 4.0f);
+        f32 t1 = Lb_Y(LB_MP_GY1 - 4.0f);
+
+        if (rowsAll > Lb_MpRows()) {
+            f32 a = t0 + (t1 - t0) * (f32)sTb->lbPickTop / (f32)rowsAll;
+            f32 b = t0 + (t1 - t0) * (f32)(sTb->lbPickTop + Lb_MpRows()) / (f32)rowsAll;
+
+            Ps_Rect(Lb_X(851.0f), t0, Lb_X(856.0f), t1, Ps_Rgba(0x10, 0x20, 0x50, 0x70), Ps_Rgba(0x10, 0x20, 0x50, 0x70));
+            Ps_Rect(Lb_X(850.0f), a, Lb_X(857.0f), b, Ps_Rgba(0x90, 0xE0, 0xFF, 0x80), Ps_Rgba(0x30, 0x90, 0xFF, 0x80));
+        }
+    }
+    /* the right panel: the map large, its name, what it is */
+    Ps_Rect(Lb_X(878.0f), Lb_Y(150.0f), Lb_X(1262.0f), Lb_Y(640.0f), Ps_Rgba(0x0C, 0x1C, 0x58, 0x6C), Ps_Rgba(0x05, 0x0C, 0x30, 0x74));
+    Lb_Frame(Lb_X(878.0f), Lb_Y(150.0f), Lb_X(1262.0f), Lb_Y(640.0f), 1.2f, Ps_Rgba(0x50, 0xB0, 0xFF, 0x70));
+    Lb_Frame(Lb_X(878.0f) - 2.0f, Lb_Y(150.0f) - 2.0f, Lb_X(1262.0f) + 2.0f, Lb_Y(640.0f) + 2.0f, 1.5f, Ps_Rgba(0x30, 0x80, 0xFF, 0x30));
+    if (id >= 0) {
+        Ps_Sprite(TBO_STAGE_BASE + id, Lb_X(890.0f), Lb_Y(162.0f), Lb_X(1250.0f), Lb_Y(364.0f), 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, 0x80);
+    } else if (id == -1) {
+        Ps_Rect(Lb_X(890.0f), Lb_Y(162.0f), Lb_X(1250.0f), Lb_Y(364.0f), Ps_Rgba(0x30, 0x60, 0xC0, 0x80), Ps_Rgba(0x10, 0x28, 0x70, 0x80));
+        Lb_Ball(1070.0f, 263.0f, 56.0f, MM2_BALL_LIT_1, 1.0f, t);
+    }
+    Lb_Frame(Lb_X(890.0f), Lb_Y(162.0f), Lb_X(1250.0f), Lb_Y(364.0f), 0.8f, Ps_Rgba(0x80, 0xD0, 0xFF, 0x70));
+    Ps_Rect(Lb_X(894.0f), Lb_Y(430.0f), Lb_X(1246.0f), Lb_Y(431.5f), Ps_Rgba(0x80, 0xD0, 0xFF, 0x70), Ps_Rgba(0x80, 0xD0, 0xFF, 0x70));
+    Ps_Rect(Lb_X(894.0f), Lb_Y(486.0f), Lb_X(1246.0f), Lb_Y(487.0f), Ps_Rgba(0x80, 0xD0, 0xFF, 0x50), Ps_Rgba(0x80, 0xD0, 0xFF, 0x50));
+    Lb_Pic(TBO_LB2_I_PIN, 900.0f, 506.0f, 920.0f, 530.0f, 0x80);
+    Ps_Disc(Lb_X(910.0f), Lb_Y(560.0f), Lb_Y(9.0f), Ps_Rgba(0xFF, 0xE0, 0x50, 0x80), Ps_Rgba(0xFF, 0x90, 0x10, 0x80));
+}
+
+static void Lb_MpDrawText(void) {
+    static char line[96];
+    s32 n = sLbMpCount;
+    s32 cur = sTb->lbPickCur < n ? sTb->lbPickCur : 0;
+    s32 id = n > 0 ? sLbMpList[cur] : -2;
+    const char *nm = 0;
+    s32 i;
+
+    Ps_TextExOuter(Lb_X(110.0f), Ps_TextTop(Lb_Y(56.0f), 0.9f), "CHOOSE THE MAP", 0.9f, Lb_X(590.0f) - Lb_X(110.0f),
+                   Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), Ps_Rgba(0x70, 0xD4, 0xFF, 0x80), Ps_Rgba(0x06, 0x16, 0x50, 0x80),
+                   Ps_Rgba(0x10, 0x50, 0xFF, 0x50), 2.0f);
+    Lb_Txt(1258.0f, 76.0f, "THE LEADER'S CHOICE", 0.42f, 0.0f, 2, LB_CYAN);
+    for (i = 0; i < 5; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+
+        Lb_MpTabBox(i, &x0, &y0, &x1, &y1);
+        Ps_Copy(line, (char *)kLbMpTab[i], 96);
+        Ps_Align(1);
+        Ps_Text(i == 0 ? (x0 + x1) * 0.5f : (x0 + x1) * 0.5f + (Lb_X(18.0f) - Lb_X(0.0f)), Ps_TextTop((y0 + y1) * 0.5f, 0.46f), line, 0.46f,
+                x1 - x0 - (Lb_X(40.0f) - Lb_X(0.0f)), i == sLbMpCat ? 0 : 4);
+        Ps_Align(0);
+    }
+    for (i = 0; i < n; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+        s32 sid = sLbMpList[i];
+        const char *sn = 0;
+
+        if (!Lb_MpBox(i, &x0, &y0, &x1, &y1)) {
+            continue;
+        }
+        if (sid >= 0) {
+            sn = Port_StageNameEn(sid);
+        }
+        if (sn != NULL) { /* (not `?:` between a name and a literal: the 32-bit pointers) */
+            Ps_Copy(line, (char *)sn, 96);
+        } else {
+            Ps_Copy(line, sid < 0 ? "PLAYERS CHOOSE" : "STAGE", 96);
+        }
+        Ps_Align(1);
+        Ps_Text((x0 + x1) * 0.5f, Ps_TextTop(y1 - (Lb_Y(11.0f) - Lb_Y(0.0f)), 0.36f), line, 0.36f, x1 - x0 - 3.0f, i == cur ? 1 : 0);
+        Ps_Align(0);
+    }
+    if (n == 0) {
+        Lb_Txt(446.0f, 380.0f, "NO MAPS IN THIS GROUP", 0.5f, 0.0f, 1, LB_GREY);
+    }
+    if (id == -2) {
+        return;
+    }
+    if (id >= 0) {
+        nm = Port_StageNameEn(id);
+    }
+    if (nm != NULL) {
+        Ps_Copy(line, (char *)nm, 96);
+    } else {
+        Ps_Copy(line, id < 0 ? "PLAYERS CHOOSE" : "STAGE", 96);
+    }
+    Ps_TextExOuter(Lb_X(896.0f), Ps_TextTop(Lb_Y(400.0f), 0.95f), line, 0.95f, Lb_X(1250.0f) - Lb_X(896.0f), Ps_Rgba(0xFF, 0xF0, 0x90, 0x80),
+                   Ps_Rgba(0xFF, 0x9C, 0x1E, 0x80), Ps_Rgba(0x3A, 0x16, 0x00, 0x80), Ps_Rgba(0x00, 0x00, 0x00, 0x40), 2.0f);
+    Lb_Txt(898.0f, 458.0f, id < 0 ? "Both players pick; the game takes one of them." : id >= 35 ? "An added map: everyone needs the same files."
+           : Lb_MpCatOf(id) == 3 ? "An arena made for legendary battles!" : Lb_MpCatOf(id) == 2 ? "A battle far away from Earth!"
+           : Lb_MpCatOf(id) == 4 ? "A place like no other!" : "Wide open ground for an all-out fight!", 0.46f, 346.0f, 0, LB_WHITE);
+    Lb_Txt(930.0f, 518.0f, "ENVIRONMENT:", 0.46f, 0.0f, 0, LB_CYAN);
+    Lb_Txt(1058.0f, 518.0f, id < 0 ? "ANY" : id >= 35 ? "ADDED MAP" : (char *)kLbMpEnv[id], 0.46f, 190.0f, 0, LB_WHITE);
+    Lb_Txt(930.0f, 560.0f, "TIME OF DAY:", 0.46f, 0.0f, 0, LB_CYAN);
+    Lb_Txt(1058.0f, 560.0f, id < 0 ? "ANY" : (char *)Lb_MpTime(id, line), 0.46f, 190.0f, 0, LB_WHITE);
+}
+
+/* ---- the lobby's player selection (Lb_Fs*: the tables, the tab and its list are above Lb_PickCount) ---- */
+#include "sys/common.h" /* (gCommonRes: the fighters' numbers) */
+
+/* The game's numbers for fighter `id`: health and ki at the start (10000 a bar, 20000 a ki bar), blast stocks.
+   0 when the table is not there or looks wrong (then nothing is shown rather than a guess). */
+static s32 Lb_FsStats(s32 id, s32 *hp, s32 *ki, s32 *bl) {
+    s32 b = Lb_FsBase(id);
+    u32 *f;
+    s32 *t;
+
+    if (gCommonRes == NULL || gCommonRes->data[0] == NULL || b < 0 || b >= 161) {
+        return 0;
+    }
+    f = (u32 *)gCommonRes->data[0];
+    if (f[8] < 0x40 || (f[8] & 3) != 0 || f[8] + 161 * 16 > (u32)gCommonRes->size[0]) {
+        return 0;
+    }
+    t = (s32 *)(f + f[8] / 4) + b * 4;
+    if (t[0] <= 0 || t[0] > 1000000 || t[3] < 0 || t[3] > 20) {
+        return 0;
+    }
+    *hp = Port_CharaStat(id, 0, t[0]);
+    *ki = Port_CharaStat(id, 1, t[1]);
+    *bl = Port_CharaStat(id, 2, t[3]);
+    return 1;
+}
+
+/* Fighter id's forms (itself among them, in the disc's order): an added fighter is its own only. */
+static s32 Lb_FsForms(s32 id, s32 *out, s32 max) {
+    s32 n = 0;
+    s32 i;
+
+    if (id < 0 || id >= 161) {
+        out[n++] = id;
+        return n;
+    }
+    for (i = kLbFsFirst[id]; i < 161 && n < max; i++) {
+        if (kLbFsFirst[i] == kLbFsFirst[id]) {
+            out[n++] = i;
+        }
+    }
+    return n;
+}
+
+static s32 Lb_FsRows(void) {
+    return (s32)((LB_FS_GY1 - LB_FS_GY0) / LB_FS_CH);
+}
+
+static s32 Lb_FsPages(void) {
+    s32 rows = (sLbFsCount + LB_FS_COLS - 1) / LB_FS_COLS;
+
+    return rows <= Lb_FsRows() ? 1 : (rows - Lb_FsRows() + Lb_FsRows() - 1) / Lb_FsRows() + 1;
+}
+
+/* Cell i's box (page units); 0 when it is not in the window. */
+static s32 Lb_FsBox(s32 i, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
+    f32 cw = (LB_FS_GX1 - LB_FS_GX0) / (f32)LB_FS_COLS;
+    s32 row = i / LB_FS_COLS - sTb->lbPickTop;
+    f32 mx = LB_FS_GX0 + cw * (f32)(i % LB_FS_COLS);
+    f32 my = LB_FS_GY0 + LB_FS_CH * (f32)row;
+
+    *x0 = Lb_X(mx + 3.0f);
+    *x1 = Lb_X(mx + cw - 3.0f);
+    *y0 = Lb_Y(my + 3.0f);
+    *y1 = Lb_Y(my + LB_FS_CH - 3.0f);
+    return row >= 0 && row < Lb_FsRows();
+}
+
+/* Tab t's box: ALL a short one, then six of the same width. */
+static void Lb_FsTabBox(s32 t, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
+    f32 a = t == 0 ? 66.0f : 160.0f + 113.0f * (f32)(t - 1);
+    f32 b = t == 0 ? 148.0f : a + 106.0f;
+
+    *x0 = Lb_X(a);
+    *x1 = Lb_X(b);
+    *y0 = Lb_Y(106.0f);
+    *y1 = Lb_Y(136.0f);
+}
+
+/* Form k of n's box, under the numbers on the right. */
+static void Lb_FsFormBox(s32 k, s32 n, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
+    f32 w = 66.0f;
+    f32 gap = 8.0f;
+    f32 left = 1078.0f - ((f32)n * w + (f32)(n - 1) * gap) * 0.5f;
+
+    *x0 = Lb_X(left + (w + gap) * (f32)k);
+    *x1 = Lb_X(left + (w + gap) * (f32)k + w);
+    *y0 = Lb_Y(578.0f);
+    *y1 = Lb_Y(634.0f);
+}
+
+/* The page arrows: -1 the left one, 1 the right one, 0 none at (x, y). */
+static s32 Lb_FsArrowAt(f32 x, f32 y) {
+    if (y < Lb_Y(612.0f) || y > Lb_Y(644.0f)) {
+        return 0;
+    }
+    if (x >= Lb_X(446.0f) && x <= Lb_X(478.0f)) {
+        return -1;
+    }
+    if (x >= Lb_X(522.0f) && x <= Lb_X(554.0f)) {
+        return 1;
+    }
+    return 0;
+}
+
+static void Lb_FsChooseId(s32 id) {
+    Port_LobbyFighterSet(id + 1);
+    Tb_Note("YOUR FIGHTER IS CHANGED");
+    Snd_PlaySe(1, 1);
+    sTb->lbPick = 0;
+}
+
+static void Lb_FsUpdate(s32 live) {
+    Pad *pad = &gPad[0];
+    s32 n = sLbFsCount;
+    s32 rows = Lb_FsRows();
+    s32 cur = sTb->lbPickCur;
+    s32 ev = Port_MenuPointerPoll();
+    s32 hit = -1;
+    s32 tab = -1;
+    s32 form = -1;
+    s32 arrow = 0;
+    s32 newTab = -1;
+    s32 forms[8];
+    s32 nf = 0;
+    s32 i;
+    f32 mx;
+    f32 my;
+
+    Ps_Prompt(0, "Select");
+    Ps_Prompt(4, "Back");
+    Ps_Prompt(2, "Random");
+    if (!live) {
+        return;
+    }
+    if (sTbLv.phase != 0) { /* (a match began) */
+        sTb->lbPick = 0;
+        return;
+    }
+    sLbFsSeed = sLbFsSeed * 1103515245u + 12345u;
+    if (cur >= n) {
+        cur = n > 0 ? n - 1 : 0;
+    }
+    if (n > 0) {
+        nf = Lb_FsForms(sLbFsList[cur], forms, 6);
+    }
+    if (Lb_Pointer(&mx, &my)) {
+        for (i = 0; i < n; i++) {
+            f32 x0;
+            f32 y0;
+            f32 x1;
+            f32 y1;
+
+            if (Lb_FsBox(i, &x0, &y0, &x1, &y1) && mx >= x0 && mx <= x1 && my >= y0 && my <= y1) {
+                hit = i;
+            }
+        }
+        for (i = 0; i < 7; i++) {
+            f32 x0;
+            f32 y0;
+            f32 x1;
+            f32 y1;
+
+            Lb_FsTabBox(i, &x0, &y0, &x1, &y1);
+            if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) {
+                tab = i;
+            }
+        }
+        for (i = 0; i < nf; i++) {
+            f32 x0;
+            f32 y0;
+            f32 x1;
+            f32 y1;
+
+            Lb_FsFormBox(i, nf, &x0, &y0, &x1, &y1);
+            if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) {
+                form = i;
+            }
+        }
+        arrow = Lb_FsArrowAt(mx, my);
+    }
+    if ((ev & 1) && hit >= 0) {
+        cur = hit;
+    }
+    if (n > 0) {
+        if (pad->gameRepeat & (PADG_RIGHT | PADG_RIGHT2)) {
+            cur = (cur + 1) % n;
+            Snd_PlaySe(1, 0);
+        } else if (pad->gameRepeat & (PADG_LEFT | PADG_LEFT2)) {
+            cur = (cur + n - 1) % n;
+            Snd_PlaySe(1, 0);
+        } else if (pad->gameRepeat & (PADG_DOWN | PADG_DOWN2)) {
+            cur = cur + LB_FS_COLS < n ? cur + LB_FS_COLS : cur % LB_FS_COLS;
+            Snd_PlaySe(1, 0);
+        } else if (pad->gameRepeat & (PADG_UP | PADG_UP2)) {
+            s32 last = ((n - 1) / LB_FS_COLS) * LB_FS_COLS + cur % LB_FS_COLS;
+
+            cur = cur - LB_FS_COLS >= 0 ? cur - LB_FS_COLS : last < n ? last : last - LB_FS_COLS;
+            Snd_PlaySe(1, 0);
+        }
+    }
+    if (pad->gamePressed & PADG_L1) { /* the tabs: L1 / R1, or a click */
+        newTab = (sLbFsRace + 6) % 7;
+    } else if (pad->gamePressed & PADG_R1) {
+        newTab = (sLbFsRace + 1) % 7;
+    } else if ((ev & 2) && tab >= 0) {
+        newTab = tab;
+    }
+    if (newTab >= 0 && newTab != sLbFsRace) { /* (the cursor stays on its fighter when the new tab has it) */
+        s32 id = n > 0 ? sLbFsList[cur] : -1;
+
+        sLbFsRace = newTab;
+        Lb_FsFilter();
+        n = sLbFsCount;
+        cur = 0;
+        for (i = 0; i < n; i++) {
+            if (sLbFsList[i] == id) {
+                cur = i;
+            }
+        }
+        sTb->lbPickTop = 0;
+        Snd_PlaySe(1, 0);
+        ev &= ~2;
+    }
+    if (((ev & 2) && arrow != 0) || (pad->gameRepeat & (PADG_L2 | PADG_R2))) { /* a page */
+        s32 dir = arrow != 0 ? arrow : (pad->gameRepeat & PADG_L2) ? -1 : 1;
+        s32 maxTop = (n - 1) / LB_FS_COLS - rows + 1;
+        s32 top = sTb->lbPickTop + dir * rows;
+
+        if (maxTop < 0) {
+            maxTop = 0;
+        }
+        top = top < 0 ? 0 : top > maxTop ? maxTop : top;
+        if (top != sTb->lbPickTop && n > 0) {
+            sTb->lbPickTop = top;
+            cur = top * LB_FS_COLS + cur % LB_FS_COLS;
+            cur = cur >= n ? n - 1 : cur;
+            Snd_PlaySe(1, 0);
+        }
+        ev &= ~2;
+    }
+    if ((pad->gamePressed & PADG_TRIANGLE) && n > 0) { /* Random: the cursor to one of the tab's fighters */
+        cur = (s32)((sLbFsSeed >> 8) % (u32)n);
+        Snd_PlaySe(1, 0);
+    }
+    sTb->lbPickCur = cur;
+    if (cur / LB_FS_COLS < sTb->lbPickTop) { /* (the cursor kept in the window) */
+        sTb->lbPickTop = cur / LB_FS_COLS;
+    } else if (cur / LB_FS_COLS >= sTb->lbPickTop + rows) {
+        sTb->lbPickTop = cur / LB_FS_COLS - rows + 1;
+    }
+    if ((ev & 2) && hit >= 0) {
+        Lb_PickChoose(hit);
+    } else if ((ev & 2) && form >= 0) {
+        Lb_FsChooseId(forms[form]);
+    } else if ((pad->gamePressed & PADG_CROSS) && n > 0) {
+        Lb_PickChoose(cur);
+    } else if ((pad->gamePressed & PADG_CIRCLE) || (ev & 4)) {
+        Snd_PlaySe(1, 2);
+        sTb->lbPick = 0;
+    }
+}
+
+/* A face in a tile: the tile, then the picture square on the screen in its middle. */
+static void Lb_FsTile(s32 id, f32 x0, f32 y0, f32 x1, f32 y1) {
+    f32 cx = (x0 + x1) * 0.5f;
+    f32 cy = (y0 + y1) * 0.5f;
+    f32 h = (y1 - y0) - 2.0f;
+    f32 w = h * (Lb_X(100.0f) - Lb_X(0.0f)) / Lb_Y(100.0f); /* (a mockup pixel is square on the screen) */
+
+    Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x1E, 0x34, 0x80, 0x70), Ps_Rgba(0x0A, 0x14, 0x40, 0x70));
+    Lb_Frame(x0, y0, x1, y1, 0.5f, Ps_Rgba(0x3C, 0x68, 0xC8, 0x50));
+    if (w > x1 - x0 - 2.0f) {
+        w = x1 - x0 - 2.0f;
+    }
+    Ps_Sprite(TBO_FACE_BASE + id, cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, 0x80);
+}
+
+static void Lb_FsCursor(f32 x0, f32 y0, f32 x1, f32 y1) {
+    Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x60, 0xC8, 0xFF, 0x28), Ps_Rgba(0x60, 0xC8, 0xFF, 0x10));
+    Lb_Frame(x0 - 1.0f, y0 - 1.0f, x1 + 1.0f, y1 + 1.0f, 1.2f, Ps_Rgba(0x40, 0xB0, 0xFF, 0x60));
+    Lb_Frame(x0, y0, x1, y1, 1.0f, Ps_Rgba(0xF0, 0xFC, 0xFF, 0x80));
+}
+
+static void Lb_FsDraw(void) {
+    s32 n = sLbFsCount;
+    s32 cur = sTb->lbPickCur < n ? sTb->lbPickCur : 0;
+    s32 id = n > 0 ? sLbFsList[cur] : -1;
+    s32 mine = Port_LobbyFighter() - 1;
+    f32 l = Ps_Left();
+    s32 forms[8];
+    s32 nf = 0;
+    s32 hp;
+    s32 ki;
+    s32 bl;
+    s32 i;
+
+    /* the page over the lobby: night blue */
+    Ps_Rect(l, 0.0f, 512.0f - l, 448.0f, Ps_Rgba(0x08, 0x10, 0x3C, 0x6C), Ps_Rgba(0x02, 0x06, 0x1C, 0x78));
+    Ps_Disc(Lb_X(1085.0f), Lb_Y(230.0f), Lb_Y(210.0f), Ps_Rgba(0x30, 0x78, 0xFF, 0x38), Ps_Rgba(0x10, 0x30, 0xA0, 0x00));
+    /* the title's plate */
+    Ps_Quad(Lb_X(84.0f), Lb_Y(34.0f), Lb_X(640.0f), Lb_Y(34.0f), Lb_X(58.0f), Lb_Y(90.0f), Lb_X(614.0f), Lb_Y(90.0f),
+            Ps_Rgba(0x10, 0x30, 0x90, 0x70), Ps_Rgba(0x04, 0x10, 0x40, 0x40), Ps_Rgba(0x10, 0x30, 0x90, 0x70), Ps_Rgba(0x04, 0x10, 0x40, 0x10));
+    Ps_Quad(Lb_X(58.0f), Lb_Y(88.0f), Lb_X(640.0f), Lb_Y(88.0f), Lb_X(56.0f), Lb_Y(91.0f), Lb_X(638.0f), Lb_Y(91.0f),
+            Ps_Rgba(0x60, 0xD0, 0xFF, 0x80), Ps_Rgba(0x60, 0xD0, 0xFF, 0x00), Ps_Rgba(0x60, 0xD0, 0xFF, 0x80), Ps_Rgba(0x60, 0xD0, 0xFF, 0x00));
+    Ps_Quad(Lb_X(66.0f), Lb_Y(40.0f), Lb_X(74.0f), Lb_Y(40.0f), Lb_X(46.0f), Lb_Y(86.0f), Lb_X(54.0f), Lb_Y(86.0f),
+            Ps_Rgba(0x80, 0xE0, 0xFF, 0x80), Ps_Rgba(0x80, 0xE0, 0xFF, 0x80), Ps_Rgba(0x20, 0x80, 0xFF, 0x80), Ps_Rgba(0x20, 0x80, 0xFF, 0x80));
+
+    /* the left panel: tabs, grid, footer */
+    Ps_Rect(Lb_X(33.0f), Lb_Y(98.0f), Lb_X(872.0f), Lb_Y(652.0f), Ps_Rgba(0x0C, 0x1A, 0x50, 0x64), Ps_Rgba(0x06, 0x0C, 0x2C, 0x6C));
+    Lb_Frame(Lb_X(33.0f), Lb_Y(98.0f), Lb_X(872.0f), Lb_Y(652.0f), 0.8f, Ps_Rgba(0x40, 0x90, 0xFF, 0x60));
+    for (i = 0; i < 7; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+
+        Lb_FsTabBox(i, &x0, &y0, &x1, &y1);
+        if (i == sLbFsRace) {
+            Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x50, 0xC0, 0xFF, 0x80), Ps_Rgba(0x10, 0x60, 0xE0, 0x80));
+            Lb_Frame(x0, y0, x1, y1, 0.6f, Ps_Rgba(0xC0, 0xF0, 0xFF, 0x80));
+        } else {
+            Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x14, 0x24, 0x60, 0x50), Ps_Rgba(0x0A, 0x14, 0x3C, 0x50));
+        }
+        if (i > 0) {
+            Ps_Disc(x0 + Lb_X(18.0f) - Lb_X(0.0f), (y0 + y1) * 0.5f, Lb_Y(8.0f), Lb_FsRaceColor(i, 0x80), Ps_Mix(Lb_FsRaceColor(i, 0x80), Ps_Rgba(0, 0, 0, 0x80), 0.5f));
+        }
+    }
+    Ps_Rect(Lb_X(52.0f), Lb_Y(141.0f), Lb_X(852.0f), Lb_Y(142.0f), Ps_Rgba(0x40, 0x90, 0xFF, 0x40), Ps_Rgba(0x40, 0x90, 0xFF, 0x40));
+    for (i = 0; i < n; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+
+        if (!Lb_FsBox(i, &x0, &y0, &x1, &y1)) {
+            continue;
+        }
+        Lb_FsTile(sLbFsList[i], x0, y0, x1, y1);
+        if (i == cur) {
+            Lb_FsCursor(x0, y0, x1, y1);
+        } else if (sLbFsList[i] == mine) {
+            Lb_Frame(x0, y0, x1, y1, 1.0f, Ps_Rgba(0x50, 0xE0, 0x70, 0x80));
+        }
+    }
+    { /* the scroll bar */
+        s32 rowsAll = (n + LB_FS_COLS - 1) / LB_FS_COLS;
+        f32 t0 = Lb_Y(LB_FS_GY0 + 3.0f);
+        f32 t1 = Lb_Y(LB_FS_GY1 - 3.0f);
+
+        Ps_Rect(Lb_X(852.0f), t0, Lb_X(857.0f), t1, Ps_Rgba(0x10, 0x20, 0x50, 0x70), Ps_Rgba(0x10, 0x20, 0x50, 0x70));
+        if (rowsAll > Lb_FsRows()) {
+            f32 a = t0 + (t1 - t0) * (f32)sTb->lbPickTop / (f32)rowsAll;
+            f32 b = t0 + (t1 - t0) * (f32)(sTb->lbPickTop + Lb_FsRows()) / (f32)rowsAll;
+
+            Ps_Rect(Lb_X(851.0f), a, Lb_X(858.0f), b, Ps_Rgba(0x90, 0xE0, 0xFF, 0x80), Ps_Rgba(0x30, 0x90, 0xFF, 0x80));
+        }
+    }
+    Ps_Disc(Lb_X(64.0f), Lb_Y(628.0f), Lb_Y(9.0f), Ps_Rgba(0x40, 0xA0, 0xFF, 0x80), Ps_Rgba(0x20, 0x60, 0xD0, 0x80));
+    Ps_Disc(Lb_X(462.0f), Lb_Y(628.0f), Lb_Y(14.0f), Ps_Rgba(0x20, 0x44, 0xA0, 0x78), Ps_Rgba(0x40, 0x90, 0xFF, 0x78));
+    Ps_Disc(Lb_X(538.0f), Lb_Y(628.0f), Lb_Y(14.0f), Ps_Rgba(0x20, 0x44, 0xA0, 0x78), Ps_Rgba(0x40, 0x90, 0xFF, 0x78));
+    Ps_Rect(Lb_X(482.0f), Lb_Y(616.0f), Lb_X(518.0f), Lb_Y(640.0f), Ps_Rgba(0x0A, 0x16, 0x44, 0x70), Ps_Rgba(0x06, 0x0C, 0x2C, 0x70));
+
+    /* the right side: the fighter large, its name, race, numbers and forms */
+    if (id < 0) {
+        return;
+    }
+    Ps_Sprite(TBO_FIGHTER_BASE + id, Lb_X(945.0f), Lb_Y(40.0f), Lb_X(1235.0f), Lb_Y(400.0f), 0.0f, 0.0f, 1.0f, 0.62f, PS_PLAIN, 0x80);
+    Ps_Rect(Lb_X(900.0f), Lb_Y(320.0f), Lb_X(1275.0f), Lb_Y(402.0f), Ps_Rgba(0x04, 0x0A, 0x26, 0x00), Ps_Rgba(0x04, 0x0A, 0x26, 0x70));
+    Ps_Quad(Lb_X(1192.0f), Lb_Y(96.0f), Lb_X(1262.0f), Lb_Y(96.0f), Lb_X(1180.0f), Lb_Y(132.0f), Lb_X(1250.0f), Lb_Y(132.0f),
+            Ps_Rgba(0x20, 0x60, 0xE0, 0x70), Ps_Rgba(0x10, 0x30, 0x90, 0x70), Ps_Rgba(0x10, 0x30, 0x90, 0x70), Ps_Rgba(0x06, 0x18, 0x60, 0x70));
+    Ps_Quad(Lb_X(906.0f), Lb_Y(408.0f), Lb_X(1062.0f), Lb_Y(408.0f), Lb_X(898.0f), Lb_Y(436.0f), Lb_X(1054.0f), Lb_Y(436.0f),
+            Ps_Rgba(0x58, 0x3C, 0x08, 0x78), Ps_Rgba(0x20, 0x14, 0x04, 0x20), Ps_Rgba(0x58, 0x3C, 0x08, 0x78), Ps_Rgba(0x20, 0x14, 0x04, 0x10));
+    Ps_Disc(Lb_X(920.0f), Lb_Y(422.0f), Lb_Y(8.0f), Lb_FsRaceColor(Lb_FsRaceOf(id), 0x80), Ps_Mix(Lb_FsRaceColor(Lb_FsRaceOf(id), 0x80), Ps_Rgba(0, 0, 0, 0x80), 0.5f));
+    Ps_Rect(Lb_X(893.0f), Lb_Y(444.0f), Lb_X(1262.0f), Lb_Y(548.0f), Ps_Rgba(0x0C, 0x1A, 0x50, 0x68), Ps_Rgba(0x06, 0x0E, 0x30, 0x70));
+    Lb_Frame(Lb_X(893.0f), Lb_Y(444.0f), Lb_X(1262.0f), Lb_Y(548.0f), 0.6f, Ps_Rgba(0x40, 0x90, 0xFF, 0x50));
+    if (Lb_FsStats(id, &hp, &ki, &bl)) {
+        static const u32 kTop[3] = {0x40F070, 0x50B0FF, 0xFFB040};
+        static const u32 kBottom[3] = {0x10A040, 0x2060E0, 0xE06010};
+        f32 fill[3];
+        s32 k;
+
+        fill[0] = (f32)hp / 70000.0f;
+        fill[1] = (f32)ki / 100000.0f;
+        fill[2] = (f32)bl / 7.0f;
+        for (k = 0; k < 3; k++) {
+            f32 y = 462.0f + 32.0f * (f32)k;
+            f32 f = fill[k] < 0.0f ? 0.0f : fill[k] > 1.0f ? 1.0f : fill[k];
+            u32 top = Ps_Rgba(kTop[k] >> 16, (kTop[k] >> 8) & 0xFF, kTop[k] & 0xFF, 0x80);
+            u32 bottom = Ps_Rgba(kBottom[k] >> 16, (kBottom[k] >> 8) & 0xFF, kBottom[k] & 0xFF, 0x80);
+
+            Ps_Disc(Lb_X(914.0f), Lb_Y(y), Lb_Y(7.0f), top, bottom);
+            Ps_Rect(Lb_X(1048.0f), Lb_Y(y - 4.0f), Lb_X(1178.0f), Lb_Y(y + 4.0f), Ps_Rgba(0x06, 0x0C, 0x28, 0x80), Ps_Rgba(0x10, 0x1C, 0x40, 0x80));
+            if (f > 0.0f) {
+                Ps_Rect(Lb_X(1048.0f), Lb_Y(y - 4.0f), Lb_X(1048.0f + 130.0f * f), Lb_Y(y + 4.0f), top, bottom);
+            }
+        }
+    }
+    nf = Lb_FsForms(id, forms, 6);
+    for (i = 0; i < nf; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+
+        Lb_FsFormBox(i, nf, &x0, &y0, &x1, &y1);
+        Lb_FsTile(forms[i], x0, y0, x1, y1);
+        if (forms[i] == id) {
+            Lb_FsCursor(x0, y0, x1, y1);
+        } else if (forms[i] == mine) {
+            Lb_Frame(x0, y0, x1, y1, 1.0f, Ps_Rgba(0x50, 0xE0, 0x70, 0x80));
+        }
+    }
+}
+
+static void Lb_FsDrawText(void) {
+    static char line[96];
+    s32 n = sLbFsCount;
+    s32 cur = sTb->lbPickCur < n ? sTb->lbPickCur : 0;
+    s32 id = n > 0 ? sLbFsList[cur] : -1;
+    const char *nm = 0;
+    s32 hp;
+    s32 ki;
+    s32 bl;
+    s32 i;
+
+    Ps_TextExOuter(Lb_X(92.0f), Ps_TextTop(Lb_Y(62.0f), 0.8f), "LOBBY PLAYER SELECTION", 0.8f, Lb_X(600.0f) - Lb_X(92.0f),
+                   Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), Ps_Rgba(0x70, 0xD4, 0xFF, 0x80), Ps_Rgba(0x06, 0x16, 0x50, 0x80),
+                   Ps_Rgba(0x10, 0x50, 0xFF, 0x50), 2.0f);
+    Ps_Align(2);
+    Ps_Text(Lb_X(866.0f), Ps_TextTop(Lb_Y(80.0f), 0.36f), "ONLY YOU SEE THIS LIST", 0.36f, 0.0f, 3);
+    Ps_Align(0);
+    for (i = 0; i < 7; i++) {
+        f32 x0;
+        f32 y0;
+        f32 x1;
+        f32 y1;
+
+        Lb_FsTabBox(i, &x0, &y0, &x1, &y1);
+        Ps_Copy(line, (char *)kLbFsTab[i], 96);
+        if (i == 0) {
+            Ps_Align(1);
+            Ps_Text((x0 + x1) * 0.5f, Ps_TextTop((y0 + y1) * 0.5f, 0.46f), line, 0.46f, 0.0f, 0);
+            Ps_Align(0);
+        } else {
+            Ps_Text(x0 + Lb_X(32.0f) - Lb_X(0.0f), Ps_TextTop((y0 + y1) * 0.5f, 0.4f), line, 0.4f, x1 - x0 - (Lb_X(36.0f) - Lb_X(0.0f)), i == sLbFsRace ? 0 : 4);
+        }
+    }
+    sprintf(line, "TOTAL FIGHTERS: %d", (int)(161 + Port_CharaCount()));
+    Ps_Text(Lb_X(80.0f), Ps_TextTop(Lb_Y(628.0f), 0.4f), line, 0.4f, 0.0f, 2);
+    Ps_Align(1);
+    sprintf(line, "%d / %d", (int)(sTb->lbPickTop / (Lb_FsRows() > 0 ? Lb_FsRows() : 1) + 1 > Lb_FsPages() ? Lb_FsPages() : sTb->lbPickTop / (Lb_FsRows() > 0 ? Lb_FsRows() : 1) + 1), (int)Lb_FsPages());
+    if (sTb->lbPickTop > 0 && sTb->lbPickTop + Lb_FsRows() >= (n + LB_FS_COLS - 1) / LB_FS_COLS) { /* (the last page, however it was reached) */
+        sprintf(line, "%d / %d", (int)Lb_FsPages(), (int)Lb_FsPages());
+    }
+    Ps_Text(Lb_X(500.0f), Ps_TextTop(Lb_Y(628.0f), 0.42f), line, 0.42f, 0.0f, 0);
+    Ps_Text(Lb_X(462.0f), Ps_TextTop(Lb_Y(628.0f), 0.5f), "<", 0.5f, 0.0f, 0);
+    Ps_Text(Lb_X(538.0f), Ps_TextTop(Lb_Y(628.0f), 0.5f), ">", 0.5f, 0.0f, 0);
+    if (n == 0) {
+        Ps_Text(Lb_X(447.0f), Ps_TextTop(Lb_Y(370.0f), 0.5f), "NO FIGHTERS IN THIS GROUP", 0.5f, 0.0f, 4);
+    }
+    Ps_Align(0);
+    if (id < 0) {
+        return;
+    }
+    Ps_Align(1);
+    if (sTbLv.me == 0 || sTbLv.me == 1) {
+        sprintf(line, "P%d", (int)sTbLv.me + 1);
+    } else {
+        Ps_Copy(line, "YOU", 96);
+    }
+    Ps_TextExOuter(Lb_X(1221.0f), Ps_TextTop(Lb_Y(114.0f), 0.62f), line, 0.62f, 0.0f, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80),
+                   Ps_Rgba(0x90, 0xE0, 0xFF, 0x80), Ps_Rgba(0x06, 0x16, 0x50, 0x80), Ps_Rgba(0x10, 0x50, 0xFF, 0x50), 2.0f);
+    Ps_Align(0);
+    nm = Port_FighterNameEn(id);
+    if (nm != NULL) { /* (not `?:` between a name and a literal: the 32-bit pointers) */
+        Ps_Copy(line, (char *)nm, 96);
+    } else {
+        Ps_Copy(line, "FIGHTER", 96);
+    }
+    Ps_TextExOuter(Lb_X(904.0f), Ps_TextTop(Lb_Y(380.0f), 1.0f), line, 1.0f, Lb_X(1262.0f) - Lb_X(904.0f), Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80),
+                   Ps_Rgba(0xD0, 0xE8, 0xFF, 0x80), Ps_Rgba(0x06, 0x16, 0x50, 0x80), Ps_Rgba(0x10, 0x50, 0xFF, 0x60), 2.5f);
+    Ps_Copy(line, (char *)kLbFsTab[Lb_FsRaceOf(id)], 96);
+    Ps_Text(Lb_X(936.0f), Ps_TextTop(Lb_Y(422.0f), 0.42f), line, 0.42f, 0.0f, 1);
+    if (Lb_FsStats(id, &hp, &ki, &bl)) {
+        static const char *const kName[3] = {"HEALTH", "KI AT START", "BLAST STOCKS"};
+        s32 k;
+
+        for (k = 0; k < 3; k++) {
+            f32 y = 462.0f + 32.0f * (f32)k;
+            s32 v = k == 0 ? hp : k == 1 ? ki : bl;
+
+            Ps_Copy(line, (char *)kName[k], 96);
+            Ps_Text(Lb_X(930.0f), Ps_TextTop(Lb_Y(y), 0.38f), line, 0.38f, 0.0f, 0);
+            if (k == 2) {
+                sprintf(line, "%d", (int)v);
+            } else {
+                s32 per = k == 0 ? 10000 : 20000; /* a bar */
+                s32 tenths = (v * 10 + per / 2) / per;
+
+                if (tenths % 10 == 0) {
+                    sprintf(line, tenths == 10 ? "1 BAR" : "%d BARS", (int)(tenths / 10));
+                } else {
+                    sprintf(line, "%d.%d BARS", (int)(tenths / 10), (int)(tenths % 10));
+                }
+            }
+            Ps_Align(2);
+            Ps_Text(Lb_X(1252.0f), Ps_TextTop(Lb_Y(y), 0.38f), line, 0.38f, 0.0f, 3);
+            Ps_Align(0);
+        }
+    } else {
+        Ps_Align(1);
+        Ps_Text(Lb_X(1078.0f), Ps_TextTop(Lb_Y(494.0f), 0.38f), "NO NUMBERS FOR THIS FIGHTER", 0.38f, 0.0f, 4);
+        Ps_Align(0);
+    }
+    Ps_Text(Lb_X(904.0f), Ps_TextTop(Lb_Y(562.0f), 0.44f), "FORMS", 0.44f, 0.0f, 1);
 }
 
 static s32 Tb_LobbyPopCount(void) {
@@ -4288,17 +5415,42 @@ static f32 Tb_LobbyRowY(s32 i) {
     return 76.0f + 25.0f * (f32)i + (i >= sTbLv.entrants ? 24.0f : 0.0f);
 }
 
-static f32 Tb_LobbyRuleY(s32 i) {
-    return 116.0f + 15.0f * (f32)i; /* (nine rows: this modded copy's Stage, My Fighter and Mic / Speaker too) */
+static f32 Tb_LobbyRuleY(s32 i) { /* row i's top (page units; a row is LB_RW_H of the mockup's pixels) */
+    return Lb_Y(LB_RW_TOP + LB_RW_ROW * (f32)i);
+}
+
+/* Button k's box in the mockup's pixels: two side by side, a button alone in its row narrower in the middle. */
+static void Lb_RwBtn(s32 k, f32 *a, f32 *t, f32 *b, f32 *u) {
+    s32 alone = (k & 1) == 0 && Tb_LobbyAct(k + 1) == 0;
+
+    *t = Tb_LobbyAct(2) == 0 ? 488.0f : k < 2 ? 464.0f : 512.0f;
+    *u = *t + (k < 2 ? 38.0f : 36.0f);
+    *a = alone ? 915.0f : (k & 1) ? 1033.0f : 805.0f;
+    *b = alone ? 1142.0f : (k & 1) ? 1252.0f : 1024.0f;
 }
 
 static void Tb_LobbyBtnBox(s32 k, f32 *x0, f32 *y0, f32 *x1, f32 *y1) {
-    s32 wide = (k & 1) == 0 && Tb_LobbyAct(k + 1) == 0; /* (a button alone in its row: across it) */
+    f32 a;
+    f32 t;
+    f32 b;
+    f32 u;
 
-    *x0 = (k & 1) ? (LB_R0 + LB_R1) * 0.5f + 3.0f : LB_R0;
-    *x1 = (k & 1) || wide ? LB_R1 : (LB_R0 + LB_R1) * 0.5f - 3.0f;
-    *y0 = Tb_LobbyAct(2) == 0 ? 274.0f : k < 2 ? 260.0f : 290.0f; /* (one row: in the middle of the place for two) */
-    *y1 = *y0 + 24.0f;
+    Lb_RwBtn(k, &a, &t, &b, &u);
+    *x0 = Lb_X(a);
+    *x1 = Lb_X(b);
+    *y0 = Lb_Y(t);
+    *y1 = Lb_Y(u);
+}
+
+/* A stroke from (ax, ay) to (bx, by), w thick (the mockup's pixels): the Ready button's tick. */
+static void Lb_Stroke(f32 ax, f32 ay, f32 bx, f32 by, f32 w, u32 c) {
+    f32 dx = bx - ax;
+    f32 dy = by - ay;
+    f32 n = sqrtf(dx * dx + dy * dy);
+    f32 px = n > 0.0f ? -dy / n * w * 0.5f : 0.0f;
+    f32 py = n > 0.0f ? dx / n * w * 0.5f : 0.0f;
+
+    Ps_Quad(Lb_X(ax + px), Lb_Y(ay + py), Lb_X(bx + px), Lb_Y(by + py), Lb_X(ax - px), Lb_Y(ay - py), Lb_X(bx - px), Lb_Y(by - py), c, c, c, c);
 }
 
 static void Tb_PageIn(s32 on);
@@ -4342,7 +5494,11 @@ static void Tb_DrawLobby(void) {
 
         Ps_Quad(l, 0.0f, 512.0f - l, 0.0f, l, 448.0f, 512.0f - l, 448.0f, dim, dim, dim, dim);
     }
-    Ps_Panel(TBO_KIT_WINDOW, LB_R0 - 6.0f, 96.0f, LB_R1 + 6.0f, 322.0f, 0x80);
+    Ps_Rect(Lb_X(LB_RW_X0), Lb_Y(LB_RW_Y0), Lb_X(LB_RW_X1), Lb_Y(LB_RW_Y1), Ps_Rgba(0x0E, 0x20, 0x60, 0x76), Ps_Rgba(0x05, 0x0C, 0x32, 0x7C));
+    Lb_Frame(Lb_X(LB_RW_X0), Lb_Y(LB_RW_Y0), Lb_X(LB_RW_X1), Lb_Y(LB_RW_Y1), 1.2f, Ps_Rgba(0x50, 0xB0, 0xFF, 0x70));
+    Lb_Frame(Lb_X(LB_RW_X0) - 2.0f, Lb_Y(LB_RW_Y0) - 2.0f, Lb_X(LB_RW_X1) + 2.0f, Lb_Y(LB_RW_Y1) + 2.0f, 1.5f, Ps_Rgba(0x30, 0x80, 0xFF, 0x30));
+    Lb_Pic(TBO_LB2_CROWN, 812.0f, 112.0f, 852.0f, 140.0f, 0x80);
+    Ps_Rect(Lb_X(810.0f), Lb_Y(147.0f), Lb_X(1248.0f), Lb_Y(148.5f), Ps_Rgba(0xFF, 0xC8, 0x40, 0x70), Ps_Rgba(0xFF, 0xC8, 0x40, 0x70));
     for (i = 0; i < 0; i++) { /* (the old places' list: the page's own now) */
         f32 y = Tb_LobbyRowY(i);
         s32 on = sTb->lbCol == 0 && i == sTb->lbPlace && !sTb->lbChat;
@@ -4368,14 +5524,22 @@ static void Tb_DrawLobby(void) {
         f32 y = Tb_LobbyRuleY(i);
         s32 on = sTb->lbCol == 1 && sTb->lbRight == i && !sTb->lbChat;
 
+        static const s32 kIcon[LB_RULES] = {TBO_LB2_I_BOLT, TBO_LB2_I_BATTLE, TBO_LB2_I_TIME, TBO_LB2_I_SPEED, TBO_LB2_I_ROLL,
+                                            TBO_LB2_I_DELAY, TBO_LB2_I_PIN, TBO_LB2_I_FRIENDS, TBO_LB2_R_MIC};
+        f32 my = LB_RW_TOP + LB_RW_ROW * (f32)i;
+        f32 x0 = Lb_X(805.0f);
+        f32 x1 = Lb_X(1252.0f);
+        f32 y1 = y + Lb_Y(LB_RW_H);
+
         if (on) {
-            Ps_Pill(TBO_KIT_SEL, LB_R0 + 6.0f, y - 1.0f, LB_R1 - 6.0f, y + 14.0f, 0x80);
-            if ((v->owner || Tb_RowMine(i)) && (v->phase == 0 || Tb_LbRule(i) == TB_RULE_VOICE) && !Tb_RuleFixed(i)) {
-                Ps_Button(3, LB_R1 - 20.0f, y + 6.5f, 13.0f);
-            }
+            Lb_Frame(x0 - 1.5f, y - 1.5f, x1 + 1.5f, y1 + 1.5f, 1.8f, Ps_Rgba(0xFF, 0xC0, 0x30, 0x40));
+            Ps_Rect(x0, y, x1, y1, Ps_Rgba(0xFF, 0xDC, 0x58, 0x80), Ps_Rgba(0xE8, 0x96, 0x14, 0x80));
+            Lb_Frame(x0, y, x1, y1, 0.9f, Ps_Rgba(0xFF, 0xF4, 0xC0, 0x80));
         } else {
-            Ps_Pill(TBO_KIT_BAR, LB_R0 + 8.0f, y, LB_R1 - 8.0f, y + 13.0f, 0x80);
+            Ps_Rect(x0, y, x1, y1, Ps_Rgba(0x18, 0x2C, 0x6C, 0x70), Ps_Rgba(0x0A, 0x16, 0x40, 0x70));
+            Lb_Frame(x0, y, x1, y1, 0.5f, Ps_Rgba(0x40, 0x84, 0xE0, 0x48));
         }
+        Lb_Pic(kIcon[i], 813.0f, my + 4.0f, 839.0f, my + 26.0f, 0x80);
     }
     for (k = 0; k < 4; k++) {
         f32 x0;
@@ -4389,10 +5553,35 @@ static void Tb_DrawLobby(void) {
             continue;
         }
         Tb_LobbyBtnBox(k, &x0, &y0, &x1, &y1);
-        if (on) {
-            Ps_Pill(TBO_KIT_SEL, x0 - 2.0f, y0 - 2.0f, x1 + 2.0f, y1 + 2.0f, 0x80);
-        } else {
-            Ps_Pill(TBO_KIT_BAR, x0, y0, x1, y1, act == LB_ACT_START && !Tb_LobbyCanStart() ? 0x58 : 0x80);
+        {
+            f32 a;
+            f32 t;
+            f32 b;
+            f32 u;
+            f32 mid;
+
+            Lb_RwBtn(k, &a, &t, &b, &u);
+            mid = (t + u) * 0.5f;
+            if (act == LB_ACT_READY) {
+                Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x48, 0xB4, 0xFF, 0x80), Ps_Rgba(0x10, 0x58, 0xD8, 0x80));
+            } else {
+                Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0x1C, 0x32, 0x78, 0x7A), Ps_Rgba(0x0A, 0x14, 0x40, 0x7A));
+            }
+            Lb_Frame(x0, y0, x1, y1, 0.8f, Ps_Rgba(0x78, 0xC8, 0xFF, 0x70));
+            if (on) {
+                Lb_Frame(x0 - 1.0f, y0 - 1.0f, x1 + 1.0f, y1 + 1.0f, 1.6f, Ps_Rgba(0xFF, 0xD8, 0x40, 0x80));
+            }
+            if (act == LB_ACT_READY) { /* a green tick */
+                Lb_Stroke(a + 22.0f, mid, a + 30.0f, mid + 8.0f, 5.0f, Ps_Rgba(0x50, 0xF0, 0x70, 0x80));
+                Lb_Stroke(a + 29.0f, mid + 8.0f, a + 46.0f, mid - 10.0f, 5.0f, Ps_Rgba(0x50, 0xF0, 0x70, 0x80));
+            } else {
+                s32 pic = act == LB_ACT_START ? TBO_LB2_I_BATTLE : act == LB_ACT_CHAT ? TBO_LB2_R_CHAT : TBO_LB2_I_RULES;
+
+                Lb_Pic(pic, a + 20.0f, mid - 12.0f, a + 46.0f, mid + 12.0f, 0x80);
+            }
+            if (act == LB_ACT_START && !Tb_LobbyCanStart()) {
+                Ps_Rect(x0, y0, x1, y1, Ps_Rgba(0, 0, 0, 0x30), Ps_Rgba(0, 0, 0, 0x30));
+            }
         }
     }
     Tb_LobbyHostsOut();
@@ -4408,11 +5597,11 @@ static void Tb_DrawLobbyText(void) {
     if (v->state != 2) {
         return; /* (Tb_DrawLobbyWin) */
     }
-    Lb_DrawText(); /* (this modded copy) the page as the mockup; the rest below is the rules window's */
-    if (sTb->lbPick) {
+    if (sTb->lbPick) { /* (the lists cover the page: its words would show through) */
         Lb_PickDrawText();
         return;
     }
+    Lb_DrawText(); /* (this modded copy) the page as the mockup; the rest below is the rules window's */
     if (!sTb->lbRules) {
         return;
     }
@@ -4507,16 +5696,30 @@ static void Tb_DrawLobbyText(void) {
     }
     }
     /* the rules */
-    Ps_Text(270.0f, Ps_TextTop(108.0f, 0.46f), v->owner ? "RULES  (THE LEADER SETS THEM)" : "RULES  (THE LEADER'S)", 0.46f, 220.0f, 2);
+    Lb_Txt(862.0f, 127.0f, "RULES", 0.78f, 0.0f, 0, LB_GOLD);
+    Lb_Txt(958.0f, 129.0f, v->owner ? "(THE LEADER SETS THEM)" : "(THE LEADER'S)", 0.44f, 280.0f, 0, LB_WHITE);
     for (i = 0; i < LB_RULES; i++) {
-        f32 mid = Tb_LobbyRuleY(i) + 6.5f;
+        f32 mid = LB_RW_TOP + LB_RW_ROW * (f32)i + LB_RW_H * 0.5f;
         s32 on = sTb->lbCol == 1 && sTb->lbRight == i && !sTb->lbChat;
+        s32 change = on && (v->owner || Tb_RowMine(i)) && (v->phase == 0 || Tb_LbRule(i) == TB_RULE_VOICE) && !Tb_RuleFixed(i);
 
-        Ps_Text(282.0f, Ps_TextTop(mid, 0.46f), Tb_RuleName(i), 0.46f, 92.0f, on ? 1 : 0); /* (inside its bar as the places' names are) */
+        if (on) {
+            Lb_Txt(850.0f, mid, Tb_RuleName(i), 0.52f, 200.0f, 0, LB_BROWN);
+        } else {
+            Lb_Txt(850.0f, mid, Tb_RuleName(i), 0.52f, 200.0f, 0, LB_WHITE);
+        }
         Tb_RuleValue(line, i);
-        Ps_Align(2);
-        Ps_Text(on && (v->owner || Tb_RowMine(i)) && (v->phase == 0 || Tb_LbRule(i) == TB_RULE_VOICE) && !Tb_RuleFixed(i) ? 456.0f : 482.0f, Ps_TextTop(mid, 0.42f), line, 0.42f, 124.0f, i == 0 && v->mode ? 1 : 3);
-        Ps_Align(0);
+        if (change) { /* its value between the arrows */
+            Lb_Txt(1062.0f, mid, "<", 0.62f, 0.0f, 1, LB_BROWN);
+            Lb_Txt(1236.0f, mid, ">", 0.62f, 0.0f, 1, LB_BROWN);
+            Lb_Txt(1149.0f, mid, line, 0.5f, 150.0f, 1, LB_BROWN);
+        } else if (on) {
+            Lb_Txt(1242.0f, mid, line, 0.5f, 200.0f, 2, LB_BROWN);
+        } else if (i == 0 && v->mode) {
+            Lb_Txt(1242.0f, mid, line, 0.5f, 200.0f, 2, LB_GOLD);
+        } else {
+            Lb_Txt(1242.0f, mid, line, 0.5f, 200.0f, 2, LB_WHITE);
+        }
     }
     /* the buttons */
     for (k = 0; k < 4; k++) {
@@ -4531,10 +5734,21 @@ static void Tb_DrawLobbyText(void) {
             continue;
         }
         Tb_LobbyBtnBox(k, &x0, &y0, &x1, &y1);
-        Ps_Align(1);
-        Ps_Text((x0 + x1) * 0.5f, Ps_TextTop((y0 + y1) * 0.5f, 0.56f), Tb_LobbyActName(act), 0.56f, x1 - x0 - 14.0f,
-                on ? 1 : act == LB_ACT_START && !Tb_LobbyCanStart() ? 4 : 0);
-        Ps_Align(0);
+        {
+            f32 a;
+            f32 t;
+            f32 b;
+            f32 u;
+
+            Lb_RwBtn(k, &a, &t, &b, &u);
+            if (on) {
+                Lb_Txt((a + 50.0f + b) * 0.5f, (t + u) * 0.5f, Tb_LobbyActName(act), 0.66f, b - a - 62.0f, 1, LB_GOLD);
+            } else if (act == LB_ACT_START && !Tb_LobbyCanStart()) {
+                Lb_Txt((a + 50.0f + b) * 0.5f, (t + u) * 0.5f, Tb_LobbyActName(act), 0.66f, b - a - 62.0f, 1, LB_GREY);
+            } else {
+                Lb_Txt((a + 50.0f + b) * 0.5f, (t + u) * 0.5f, Tb_LobbyActName(act), 0.66f, b - a - 62.0f, 1, LB_WHITE);
+            }
+        }
     }
 }
 
