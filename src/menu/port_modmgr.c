@@ -1105,16 +1105,43 @@ s32 Mm_PairBusy(void) {
     if (!sMp.open) {
         return 0;
     }
-    return (sMp.started && !sMp.ready) || (sMp.ready && ChrView_IsLoading()) || sMp.p2Reading;
+    /* (10 Dec 2026) not ready = busy, from the opening on: the viewer's backdrop can be asked for before the first
+       Mm_PairUpdate (a Job_Run elsewhere runs its job), and a select's loader then cancelled the whole queue, the
+       backdrop's read with it, and the viewer was built from an empty buffer (StgOctree_Relocate crashed: online,
+       where the folders' grid closes and opens the pair as presses come fast) */
+    return !sMp.ready || (sMp.ready && ChrView_IsLoading()) || sMp.p2Reading;
+}
+
+/* (10 Dec 2026) Closed while a read was going on (the folders' grid, opened with a button, closes the pair and opens
+   it again), the reads were cancelled: File_CancelRequests frees the backdrop's buffer it had made, and the viewer's
+   end (ChrView_PortTermKeepMusic) freed it a second time, so the heap broke and the next backdrop crashed
+   (StgOctree_Relocate; online with both players, where presses come fast). The reads are now run to their end first:
+   in this port a read ends at once (plat_file.c), so it is a few steps, the same on every copy. */
+extern s32 File_GetPendingCount(void);
+static void Mp_Finish(void) {
+    s32 n;
+
+    if (!sMp.ready) {
+        for (n = 0; n < 100000 && !ChrView_PortInitDone(); n++) {
+        }
+        sMp.ready = ChrView_PortInitDone();
+        sMp.started = 1;
+    }
+    for (n = 0; n < 100000 && sMp.ready && ChrView_IsLoading(); n++) {
+        Job_Run();
+    }
+    for (n = 0; n < 100000 && File_GetPendingCount() > 0; n++) {
+        File_UpdateRequests();
+    }
 }
 
 void Mm_PairClose(void) {
     if (!sMp.open) {
         return;
     }
+    Mp_Finish();
     if (sMp.p2Reading) {
-        File_CancelRequests();
-        sMp.p2Reading = 0;
+        sMp.p2Reading = 0; /* (read to its end above: no object made of it) */
     }
     if (sMp.p2Obj >= 0) {
         BtlObj_Destroy(sMp.p2Obj);

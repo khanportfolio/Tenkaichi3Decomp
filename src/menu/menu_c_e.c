@@ -34,7 +34,8 @@ extern s32 Mm_PairBusy(void);
 extern void Mm_PairUpdate(s32 want0, s32 want1, s32 filesFree);
 extern void Mm_PairDraw(s32 *ready0, s32 *ready1);
 extern int Port_NetSession(void);
-static s32 sPort3D;          /* on for this select (not online: the two copies' loaders keep the same pace) */
+static s32 sPort3D;          /* on for this select */
+extern int Port_Setting(const char *name, int def); /* port/src: bt3_settings.txt */
 static s32 sPort3DReady[2];  /* the side's model stands: its portrait is not drawn */
 extern void Port_MenuFill(int on);
 extern void Port_MenuMovie(int index);
@@ -813,7 +814,7 @@ void CharSel_Init(s32 section) {
     gCharSel->bgAlpha[1] = 0;
     gCharSel->stageBuf = 1;
 #ifdef PORT
-    sPort3D = Mm_PairOn() && !Port_NetSession();
+    sPort3D = Mm_PairOn() && (!Port_NetSession() || Port_Setting("select_3d_online", 1) != 0);
     sPort3DReady[0] = 0;
     sPort3DReady[1] = 0;
     if (sPort3D) {
