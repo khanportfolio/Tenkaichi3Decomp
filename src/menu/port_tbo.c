@@ -3671,6 +3671,7 @@ static const u8 kLbFsFirst[161] = {
 
 extern int Port_CharaBase(int chara);                    /* plat_charas.c: an added character's base; others as they are */
 extern int Port_CharaStat(int chara, int which, int value); /* plat_charas.c: a package's number, else `value` */
+extern int Port_HealthX(void); /* plat_charas.c: everyone's health times this */
 
 #define LB_FS_COLS 12
 #define LB_FS_GX0 52.0f /* (mockup pixels) the grid */
@@ -4543,7 +4544,7 @@ static s32 Lb_FsStats(s32 id, s32 *hp, s32 *ki, s32 *bl) {
     if (t[0] <= 0 || t[0] > 1000000 || t[3] < 0 || t[3] > 20) {
         return 0;
     }
-    *hp = Port_CharaStat(id, 0, t[0]);
+    *hp = Port_CharaStat(id, 0, t[0]) * Port_HealthX(); /* (as the fight gives it: btl_char_member.c) */
     *ki = Port_CharaStat(id, 1, t[1]);
     *bl = Port_CharaStat(id, 2, t[3]);
     return 1;

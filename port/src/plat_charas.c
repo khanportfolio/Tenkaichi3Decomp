@@ -1945,6 +1945,19 @@ int Port_CharaStat(int chara, int which, int value) {
     return c != NULL && which >= 0 && which < PORT_STAT_COUNT && c->stat[which] >= 0 ? c->stat[which] : value;
 }
 
+/* Every fighter's health is times this (10 Dec 2026, the user: 4, so a fight lasts even with a weak fighter; the
+   series' order stays). health_x=<1..10> in bt3_settings.txt offline; online always 4, both sides the same. */
+int Port_HealthX(void) {
+    extern int Port_Setting(const char *name, int def);
+    extern int Port_NetSession(void);
+    int x;
+    if (Port_NetSession()) {
+        return 4;
+    }
+    x = Port_Setting("health_x", 4);
+    return x < 1 ? 1 : x > 10 ? 10 : x;
+}
+
 /* omni=1 in a manifest, offline: two of the fighter's hits end any other fighter, two of them barely hurt each
    other, and everyone but Goku cowers at the start of the fight. */
 int Port_CharaOmni(int chara) {

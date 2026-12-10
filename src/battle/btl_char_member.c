@@ -155,6 +155,13 @@ void BtlMember_LoadParams(BtlMemberChr *chr, s32 member, s32 init, f32 healthPct
             g->healthMax -= 10000;
         }
         g->healthMax = BtlUtil_Max(g->healthMax, 10000);
+#ifdef PORT
+        { /* (10 Dec 2026, the user: everyone's health times 4, the series' order kept, so a weak fighter is not ended
+             by one hit; health_x in bt3_settings.txt, 4 online whatever it says: plat_charas.c) */
+            extern int Port_HealthX(void);
+            g->healthMax *= Port_HealthX();
+        }
+#endif
     }
     g->kiMax = 100000;
     g->blastMax = PORT_STAT(m->chara, 2, gBtlChars->paramTbl[CHARA_T(m->chara)].blastStocks) * 100000;
