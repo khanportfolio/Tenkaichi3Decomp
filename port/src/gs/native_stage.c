@@ -29,6 +29,7 @@
 #include "gs_internal.h"
 
 extern int BtlStage_GetId(void);
+extern int Battle_GetStage(void); /* the stage id the battle was set up with (an added stage: 0x24 on) */
 extern void BtlCharApi_GetPos(int objId, float *out);
 extern float BtlCharApi_GetHeight(int objId);
 extern const char *PortStages_File(int stageId);
@@ -96,6 +97,9 @@ static int open_map(int stage) {
     FILE *fp;
 
     if (unk == NULL || !env_on("BT3_NATIVE", 1)) {
+        if (stage >= 0 && env_on("BT3_NATIVE_LOG", 0)) {
+            fprintf(stderr, "bt3: native map: stage %d has no file of its own (a disc stage)\n", stage);
+        }
         return 0;
     }
     snprintf(path, sizeof(path), "%s", unk);
@@ -107,6 +111,9 @@ static int open_map(int stage) {
     snprintf(dot, sizeof(path) - (size_t)(dot - path), ".map3d");
     fp = fopen(path, "rb");
     if (fp == NULL) {
+        if (env_on("BT3_NATIVE_LOG", 0)) {
+            fprintf(stderr, "bt3: native map: none for stage %d (%s)\n", stage, path);
+        }
         return 0;
     }
     /* head: version, scale (as bits), vertices, indices, draws, textures */
@@ -163,7 +170,9 @@ static int open_map(int stage) {
 /* Each frame, from StgModel_Draw: 1 when the stage being drawn has its native map on the card (the stage's own
    main group is then left out). Starts the loading when the stage changes. */
 int PortNative_Active(void) {
-    int stage = BtlStage_GetId();
+    /* (BtlStage_GetId is the id inside the stage file, which for an added stage is that of the disc stage its file
+       was made from: the battle's own stage id says which file it is. -1 while a stage loads.) */
+    int stage = BtlStage_GetId() < 0 ? -1 : Battle_GetStage();
 
     if (stage != sStage) {
         unload();
@@ -215,15 +224,22 @@ static void draw_cube(const float *screen) {
     int i, k;
 
     c[0] = sCube[0], c[1] = sCube[1], c[2] = sCube[2];
-    if (sFollow) { /* beside player 1, a cube and a half to the side of the line to player 2, at its feet */
+    if (sFollow) { /* beside player 1: 0.9 of a cube to the side of the line to player 2 and one cube towards it */
         float p0[4] __attribute__((aligned(16))), p1[4] __attribute__((aligned(16))), dx, dz, len;
         BtlCharApi_GetPos(0, p0);
         BtlCharApi_GetPos(1, p1);
         dx = p1[0] - p0[0], dz = p1[2] - p0[2];
         len = dx * dx + dz * dz > 1e-6f ? 1.0f / __builtin_sqrtf(dx * dx + dz * dz) : 0.0f;
-        c[0] = p0[0] - dz * len * sCube[3] * 1.5f;
+        c[0] = p0[0] - dz * len * sCube[3] * 0.9f + dx * len * sCube[3];
         c[1] = p0[1];
-        c[2] = p0[2] + dx * len * sCube[3] * 1.5f;
+        c[2] = p0[2] + dx * len * sCube[3] * 0.9f + dz * len * sCube[3];
+        {
+            static int said;
+            if (!said++) {
+                fprintf(stderr, "bt3: native stage: test cube at %.0f %.0f %.0f (player 1 at %.0f %.0f %.0f)\n", (double)c[0], (double)c[1],
+                        (double)c[2], (double)p0[0], (double)p0[1], (double)p0[2]);
+            }
+        }
     }
     h = sCube[3] * 0.5f;
     x0 = c[0] - h, x1 = c[0] + h;
