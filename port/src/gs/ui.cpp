@@ -315,15 +315,14 @@ static SDL_GPUTexture *sLobbyBg, *sLobbyP[2];
 static float sLobbyBgShape = 16.0f / 9.0f, sLobbyPShape[2] = {0.6f, 0.6f};
 static bool sLobbyTried;
 
-// News cards (15 Dec 2026, the user's 300 cards, tbo/ui/cards/001.png ...): one card over the screen for 4.5 s when
-// the game starts and whenever a loading page shows. A shuffled order kept in tbo/ui/cards/order.txt (seed, place),
+// News cards (15 Dec 2026, the user's 300 cards, tbo/ui/cards/001.png ...): one card over the screen for 4.5 s
+// whenever the loading page before a fight shows (Duel, online and the rest; not when the game starts). A shuffled order kept in tbo/ui/cards/order.txt (seed, place),
 // so a player sees every card once before any comes again, and each copy of the game has its own order.
 extern "C" volatile Uint64 gsLoadingSeenMs;
 static SDL_GPUTexture *sCardTex;
 static float sCardShape = 16.0f / 9.0f;
 static Uint64 sCardUntil, sCardLast;
 static int sCardCount = -1;
-static bool sCardStarted;
 
 static void card_free(void) {
     if (sCardTex != NULL) {
@@ -393,8 +392,7 @@ static void card_next(void) {
 static void cards_draw(void) {
     Uint64 now = SDL_GetTicks();
     bool loading = gsLoadingSeenMs != 0 && now - gsLoadingSeenMs < 300;
-    if (!sCardStarted || (loading && now > sCardUntil && now - sCardLast > 8000)) {
-        sCardStarted = true;
+    if (loading && now > sCardUntil && now - sCardLast > 8000) { // (only before a fight, 15 Dec: not at start)
         card_next();
         sCardUntil = now + 4500;
         sCardLast = now;
