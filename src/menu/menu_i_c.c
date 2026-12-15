@@ -177,6 +177,51 @@ extern int Port_NetFixedStart(void);
 #define FIRSTRUN_SHOW(name) 1
 #endif
 
+#ifdef PORT
+/* PC only (Dec 2026, the user's wish): a tribute to Akira Toriyama after the console's start-up clip: the user's
+   picture (tbo/ui/sc_tribute.png) fades in from black, stays about four seconds, fades out. Cross or START after
+   the first second goes on to the fade out. F1 setting skip_tribute=1 (or skip_logos) leaves it out. */
+#include "menu/tbo_art.h"
+
+static void FirstRun_Tribute(void) {
+    s32 t = 0, out = -1;
+    const s32 in = 40, hold = 240, fade = 40;
+
+    Dma_ResetBuffers();
+    while (1) {
+        s32 a;
+
+        Snd_Update();
+        Gfx_BeginFrame();
+        Pad_Update();
+        File_WaitPartitionTimeout(2);
+        if (out < 0 && (t >= in + hold || (t >= 60 && (gPad[0].gamePressed & (PADG_START | PADG_CROSS))))) {
+            out = t;
+        }
+        if (out >= 0) {
+            a = 0x80 - (t - out) * 0x80 / fade;
+        } else {
+            a = t < in ? t * 0x80 / in : 0x80;
+        }
+        if (a < 0) {
+            a = 0;
+        }
+        Ps_PageSet();
+        Ps_SetShift(0.0f);
+        Ps_Rect(Ps_Left() - 2.0f, -2.0f, 514.0f - Ps_Left(), 450.0f, Ps_Rgba(0, 0, 0, 0x80), Ps_Rgba(0, 0, 0, 0x80));
+        Ps_Sprite(TBO_SC_TRIBUTE, Ps_Left(), 0.0f, 512.0f - Ps_Left(), 448.0f, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, a);
+        Gfx_EndFrame(2);
+        Dma_Flush();
+        t++;
+        if (out >= 0 && t - out > fade) {
+            break;
+        }
+    }
+    sceGsSyncPath(0, 0);
+    Dma_ResetBuffers();
+}
+#endif
+
 /* The first-run sequence. Returns 1. */
 s32 FirstRun_Main(void) {
     u32 *res;
@@ -190,6 +235,11 @@ s32 FirstRun_Main(void) {
     }
 #endif
     File_LoadPartitionNw(2);
+#ifdef PORT
+    if (FIRSTRUN_SHOW("skip_tribute") && FIRSTRUN_SHOW("skip_logos")) {
+        FirstRun_Tribute();
+    }
+#endif
     FirstRun_WaitPad(0, 0);
     PadWatch_SetEnabled(0);
     if (gMenuArc0 == NULL) {

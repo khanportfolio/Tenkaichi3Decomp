@@ -128,7 +128,8 @@
     X(MM2_BALL_DIM_4, "mm2_ball_dim_4") \
     X(MM2_BALL_DIM_5, "mm2_ball_dim_5") \
     X(MM2_BALL_DIM_6, "mm2_ball_dim_6") \
-    X(MM2_BALL_DIM_7, "mm2_ball_dim_7")
+    X(MM2_BALL_DIM_7, "mm2_ball_dim_7") \
+    X(TBO_SC_TRIBUTE, "sc_tribute") /* the user's tribute to Akira Toriyama, after the console's start-up clip */
 
 #define TBO_ART_ENUM(id, name) id,
 enum { TBO_ART_LIST(TBO_ART_ENUM) TBO_ART_COUNT };

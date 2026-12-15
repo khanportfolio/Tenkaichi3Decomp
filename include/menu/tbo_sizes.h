@@ -127,6 +127,7 @@ static const u16 sTboSize[TBO_ART_COUNT][3] = {
     {132, 132, 0}, /* mm2_ball_dim_5 */
     {132, 132, 0}, /* mm2_ball_dim_6 */
     {132, 132, 0}, /* mm2_ball_dim_7 */
+    {1344, 756, 0}, /* sc_tribute */
 };
 
 #endif
