@@ -183,6 +183,8 @@ extern int Port_NetFixedStart(void);
    the first second goes on to the fade out. F1 setting skip_tribute=1 (or skip_logos) leaves it out. */
 #include "menu/tbo_art.h"
 
+extern volatile int gUiTributeAlpha;
+
 static void FirstRun_Tribute(void) {
     s32 t = 0, out = -1;
     const s32 in = 40, hold = 240, fade = 40;
@@ -209,7 +211,7 @@ static void FirstRun_Tribute(void) {
         Ps_PageSet();
         Ps_SetShift(0.0f);
         Ps_Rect(Ps_Left() - 2.0f, -2.0f, 514.0f - Ps_Left(), 450.0f, Ps_Rgba(0, 0, 0, 0x80), Ps_Rgba(0, 0, 0, 0x80));
-        Ps_Sprite(TBO_SC_TRIBUTE, Ps_Left(), 0.0f, 512.0f - Ps_Left(), 448.0f, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, a);
+        gUiTributeAlpha = a > 0 ? a * 255 / 0x80 + 1 : 0; /* (ui.cpp tribute_draw: the picture over the whole window) */
         Gfx_EndFrame(2);
         Dma_Flush();
         t++;
@@ -217,6 +219,7 @@ static void FirstRun_Tribute(void) {
             break;
         }
     }
+    gUiTributeAlpha = 0;
     sceGsSyncPath(0, 0);
     Dma_ResetBuffers();
 }

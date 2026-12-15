@@ -419,6 +419,45 @@ static void cards_draw(void) {
                  ImVec2((W + bw) * 0.5f, (H + bh) * 0.5f), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * a)));
 }
 
+/* The tribute to Akira Toriyama after the console's start-up clip (menu_i_c.c FirstRun_Tribute sets the alpha,
+   0..255): drawn over the whole window, the picture covering it with no black edges. */
+extern "C" volatile int gUiTributeAlpha;
+volatile int gUiTributeAlpha;
+static SDL_GPUTexture *sTributeTex;
+static float sTributeShape = 16.0f / 9.0f;
+
+static void tribute_draw(void) {
+    int a = gUiTributeAlpha;
+    if (a <= 0) {
+        if (sTributeTex != NULL) {
+            if (sGL) {
+                GsGl_StripTextureFree((unsigned)(intptr_t)sTributeTex);
+            } else {
+                SDL_ReleaseGPUTexture(sDevice, sTributeTex);
+            }
+            sTributeTex = NULL;
+        }
+        return;
+    }
+    if (sTributeTex == NULL) {
+        sTributeTex = bar_texture("tbo/ui/sc_tribute.png", NULL, 0, &sTributeShape);
+        if (sTributeTex == NULL) {
+            return;
+        }
+    }
+    ImGuiIO &io = ImGui::GetIO();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    float bw = W, bh = W / sTributeShape; // (covers the window: the picture's edges cut, never black edges)
+    if (bh < H) {
+        bh = H;
+        bw = H * sTributeShape;
+    }
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 255));
+    dl->AddImage(ImTextureRef((ImTextureID)(intptr_t)sTributeTex), ImVec2((W - bw) * 0.5f, (H - bh) * 0.5f),
+                 ImVec2((W + bw) * 0.5f, (H + bh) * 0.5f), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, a > 255 ? 255 : a));
+}
+
 static void lobby_draw(bool joined) {
     if (!sLobbyTried) {
         sLobbyTried = true;
@@ -4047,6 +4086,7 @@ static bool frame_build(void) {
         bars_draw();
     }
     cards_draw();
+    tribute_draw();
     ModsUi_Draw(); // (the script mods' shapes over the picture: gs/mods_ui.cpp)
     if (sOpen) {
         if (sNet) {
