@@ -162,7 +162,7 @@ static int open_map(int stage) {
         fseek(fp, at, SEEK_SET);
     }
     fclose(fp);
-    fprintf(stderr, "bt3: native map: %s (%u triangles, %d draws, %u textures, %.0f units a metre)\n", path, sJob.nidx / 3, sDrawN,
+    fprintf(stderr, "bt3: native map: %s (%u triangles, %d draws, %u textures, %.0f units a metre, own normals)\n", path, sJob.nidx / 3, sDrawN,
             sJob.ntex, (double)sScale);
     return 1;
 }
