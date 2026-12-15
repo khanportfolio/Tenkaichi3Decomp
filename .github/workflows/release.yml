@@ -112,17 +112,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # (16 Dec 2026, the user: test builds fetched without their hands) a -charsNN tag is published as a
-          # pre-release for 30 minutes, for the laptop to download, then made a draft again (private) by the next
+          # pre-release for 15 minutes, for the laptop to download, then made a draft again (private) by the next
           # step. Pre-releases are never offered by the automatic update. Any other tag: a draft, as before.
           KIND=--draft
           case "${GITHUB_REF_NAME}" in *-chars*) KIND=--prerelease ;; esac
           gh release create "${GITHUB_REF_NAME}" $KIND --title "${GITHUB_REF_NAME}" --generate-notes \
             $(ls port/build/Tenkaichi3Decomp-*.zip) $(ls port/build/Tenkaichi3Decomp-*.zip.sig 2>/dev/null)
 
-      - name: Back to private (a test build's 30 minutes are over)
+      - name: Back to private (a test build's 15 minutes are over)
         if: contains(github.ref_name, '-chars')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sleep 1800
+          sleep 900
           gh release edit "${GITHUB_REF_NAME}" --draft=true
