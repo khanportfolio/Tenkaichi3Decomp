@@ -104,7 +104,23 @@ typedef struct GsDraw {
     float blendc;
     int scissor[4]; /* x, y, width, height, at SCALE */
     int wall;       /* triangles of the wall at the edge of the map (gs_draw.c, Port_WallMesh): in-between pictures draw it anew */
+    int nat;        /* route B (native_stage.c): 1 + the index of a draw of the native map in gsNat (its vertices are
+                       on the card: `first`/`count` are empty); 0 for every other draw */
 } GsDraw;
+
+/* Route B: the native map's draws of this frame (GsGpu_DrawNat). A draw is a range of the map's index buffer with
+   one texture; its camera and light are a GsNatUni. Cleared with the draw list. */
+typedef struct GsNatUni {
+    float screen[16], misc[4], target[4], scale[4]; /* native.vert's uniform block */
+    float light[16];                                /* native.frag's: sun direction, sun, sky, ground */
+} GsNatUni;
+typedef struct GsNatDraw { uint32_t uni, first, count, tex; } GsNatDraw;
+#define MAX_NAT_DRAWS 16384
+#define MAX_NAT_UNI 64
+extern GsNatDraw gsNat[MAX_NAT_DRAWS];
+extern uint32_t gsNatCount;
+extern GsNatUni gsNatUni[MAX_NAT_UNI];
+extern uint32_t gsNatUniCount;
 
 /* The formats a texture pack's replacement can be in (matches gs_texpack.h's TexPackImage.format). */
 #define GS_TEXFMT_RGBA8 0

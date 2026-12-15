@@ -276,6 +276,18 @@ void PortStages_Init(void) {
     }
 }
 
+/* Route B (gs/native_stage.c): the file of an added stage by its stage id, or NULL for a disc stage. */
+const char *PortStages_File(int stageId) {
+    static char path[640];
+    int i = stageId - PORT_STAGE_FIRST;
+    PortStages_Init();
+    if (i < 0 || i >= gPortExtraStageCount) {
+        return NULL;
+    }
+    snprintf(path, sizeof(path), "%s/%s", sDir, sFiles[i]);
+    return path;
+}
+
 int PortStages_Count(void) {
     return gPortExtraStageCount;
 }

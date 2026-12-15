@@ -157,6 +157,10 @@ uint32_t *gsVuIdx;
 uint32_t gsVuIdxCount;
 Vu0Uniform *gsVuUni;
 uint32_t gsVuUniCount;
+GsNatDraw gsNat[MAX_NAT_DRAWS];
+uint32_t gsNatCount;
+GsNatUni gsNatUni[MAX_NAT_UNI];
+uint32_t gsNatUniCount;
 GsTarget gsTargets[MAX_TARGETS];
 int gsTargetCount;
 int gsTexCount;
@@ -2037,7 +2041,7 @@ void Port_WallMesh(const void *key, int second, int culled, const float *screen,
 /* Two draws can be merged into one call when everything they need is the same. `scissor` is compared as
    four ints (the scissor a draw has recorded). */
 static int same_state(const GsDraw *a, const GsDraw *b) {
-    return !a->native && a->vu == b->vu && a->wall == b->wall && a->target == b->target && a->tex == b->tex && a->sampler == b->sampler && a->pipeline == b->pipeline &&
+    return !a->native && !a->nat && !b->nat && a->vu == b->vu && a->wall == b->wall && a->target == b->target && a->tex == b->tex && a->sampler == b->sampler && a->pipeline == b->pipeline &&
            memcmp(a->mode, b->mode, sizeof(a->mode)) == 0 && a->misc[0] == b->misc[0] && a->misc[1] == b->misc[1] &&
            a->misc[2] == b->misc[2] && a->misc[3] == b->misc[3] && a->blendc == b->blendc &&
            memcmp(a->rect, b->rect, sizeof(a->rect)) == 0 && memcmp(a->orig, b->orig, sizeof(a->orig)) == 0 &&
@@ -2759,6 +2763,52 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     d.uniform = (int)gsVuUniCount;
     gsVuUni[gsVuUniCount++] = u;
     gsDraws[gsDrawCount++] = d;
+}
+
+/* Route B (native_stage.c): the native map's draws, at this point of the frame, into the target and with the
+   scissor the GS registers name now (as a strip of vertex program 4 would be). `ranges`: n x (first index, index
+   count, texture) of the map's buffers on the card. `light`: native.frag's 16 floats. Returns the draws added. */
+int GsGpu_DrawNat(int ctx, const float *screen, float scale, const float *light, const uint32_t *ranges, int n) {
+    GsDraw d;
+    GsNatUni *u;
+    float us, vs;
+    int i;
+
+    if (GS_NO_PICTURE || n <= 0 || gsDrawCount + (uint32_t)n > MAX_DRAWS || gsNatCount + (uint32_t)n > MAX_NAT_DRAWS ||
+        gsNatUniCount == MAX_NAT_UNI) {
+        return 0;
+    }
+    if (!draw_state(ctx, 0, 0, 2, &d, &us, &vs)) {
+        return 0;
+    }
+    date_snapshot(&d);
+    u = &gsNatUni[gsNatUniCount];
+    memset(u, 0, sizeof(*u));
+    memcpy(u->screen, screen, 64);
+    u->misc[0] = (float)(gGs.xyoffset[ctx] & 0xFFFF) / 16.0f;
+    u->misc[1] = (float)((gGs.xyoffset[ctx] >> 32) & 0xFFFF) / 16.0f;
+    u->misc[2] = ((gGs.zbuf[ctx] >> 24) & 15) == 0 ? 4294967295.0f : ((gGs.zbuf[ctx] >> 24) & 15) == 1 ? 16777215.0f : 65535.0f;
+    if (depth_frac()) { u->misc[2] = -u->misc[2]; }
+    u->target[0] = lowres_now(d.target) ? (float)SCALE : 1.0f;
+    u->target[1] = (float)gsTgW * 0.5f, u->target[2] = (float)gsTgH * 0.5f;
+    u->scale[0] = scale;
+    memcpy(u->light, light, 64);
+    u->light[15] = u->misc[2] > 0.0f ? u->misc[2] : 0.0f; /* (gndCol.w: the depth steps of gs.frag's whole-number rule) */
+    d.vu = 0;
+    d.first = gsVertCount;
+    d.count = 0;
+    gsTargets[d.target].draws++;
+    gsTargets[d.target].gen = gGsPageGen[gsTargets[d.target].fbp & 511];
+    for (i = 0; i < n; i++) {
+        gsNat[gsNatCount].uni = gsNatUniCount;
+        gsNat[gsNatCount].first = ranges[i * 3];
+        gsNat[gsNatCount].count = ranges[i * 3 + 1];
+        gsNat[gsNatCount].tex = ranges[i * 3 + 2];
+        d.nat = (int)++gsNatCount;
+        gsDraws[gsDrawCount++] = d;
+    }
+    gsNatUniCount++;
+    return n;
 }
 
 /* Vertex program 0 as a shader: one strip of the fighters' models (see shaders/vu0.vert and gs_vu1.c). The strip

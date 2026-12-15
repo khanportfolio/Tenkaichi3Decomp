@@ -890,6 +890,9 @@ static void frame_end(void) {
     for (n = 0; n < gsDrawCount; n++) {
         const GsDraw *d = &gsDraws[n];
         int shadowStart;
+        if (d->nat) { /* (route B's native map: the SDL_GPU renderer's only; never made with this one) */
+            continue;
+        }
         if (d->native >= 100) {
             GLenum one[1] = {GL_COLOR_ATTACHMENT0};
             if (sFbTex[d->native - 100] == 0) { continue; }
@@ -1133,6 +1136,8 @@ static void frame_end(void) {
     gsVuIdxCount = 0;
     gsVuUniCount = 0;
     gsDrawCount = 0;
+    gsNatCount = 0;
+    gsNatUniCount = 0;
     gsAnchor = 0;
     gsSkipped = 0;
     gsNative = 0;

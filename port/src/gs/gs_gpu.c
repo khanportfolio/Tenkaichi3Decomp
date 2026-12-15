@@ -61,6 +61,16 @@ static SDL_GPUTransferBuffer *sVuXfer;
 static SDL_GPUBuffer *sVuIbuf;          /* gsVuIdx */
 static SDL_GPUTransferBuffer *sVuIXfer;
 static SDL_GPUShader *sVu0Vs, *sVu4Vs, *sVu6Vs;
+/* Route B: the native map (native_stage.c). Its buffers and textures stay on the card while the stage lasts. */
+static SDL_GPUShader *sNatVs, *sNatFs;
+static SDL_GPUGraphicsPipeline *sNatPipe;
+static SDL_GPUSampler *sNatSampler;
+static SDL_GPUBuffer *sNatVb, *sNatIb;
+static SDL_GPUTexture **sNatTex;
+static uint32_t sNatTexN;
+static PortNatJob sNatJob;
+static PortNatTex *sNatJobTex;
+static volatile int sNatState, sNatWant; /* state: GsGpuNat_State; want: 1 load the job, -1 let go */
 
 typedef struct Pipe {
     uint32_t key;
@@ -573,6 +583,302 @@ static void lag_fence(SDL_GPUFence *f) {
     pthread_mutex_unlock(&sLagLock);
 }
 
+
+/* ------------------------------------------------------------------------------ route B: the native map */
+/* The pipeline is made once, at start (the research's lesson from Unleashed Recompiled: a pipeline made while
+   playing is a hitch); the map's buffers and textures when the stage starts, in this thread (the renderer's),
+   before the frame's own commands. */
+static void nat_init(void) {
+    SDL_GPUColorTargetDescription cds[2];
+    SDL_GPUGraphicsPipelineCreateInfo ci;
+    SDL_GPUVertexBufferDescription vb;
+    SDL_GPUVertexAttribute at[4];
+    SDL_GPUSamplerCreateInfo si;
+    int aniso = Port_Setting("aniso", 16);
+
+    sNatVs = shader(SHADER_CODE(kNativeVert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    if (sNatVs == NULL || sNatFs == NULL) {
+        fprintf(stderr, "bt3: native map: shaders: %s\n", SDL_GetError());
+        return;
+    }
+    SDL_zero(si);
+    si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
+    si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    si.max_lod = 16.0f;
+    if (aniso > 1) {
+        si.enable_anisotropy = true;
+        si.max_anisotropy = (float)(aniso > 16 ? 16 : aniso);
+    }
+    si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    sNatSampler = SDL_CreateGPUSampler(sDev, &si);
+    SDL_zero(ci);
+    SDL_zero(vb);
+    SDL_zero(at);
+    SDL_zero(cds);
+    vb.slot = 0;
+    vb.pitch = 32;
+    vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    at[0].location = 0; at[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; at[0].offset = 0;
+    at[1].location = 1; at[1].format = SDL_GPU_VERTEXELEMENTFORMAT_SHORT4_NORM; at[1].offset = 12;
+    at[2].location = 2; at[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; at[2].offset = 20;
+    at[3].location = 3; at[3].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM; at[3].offset = 28;
+    ci.vertex_shader = sNatVs;
+    ci.fragment_shader = sNatFs;
+    ci.vertex_input_state.vertex_buffer_descriptions = &vb;
+    ci.vertex_input_state.num_vertex_buffers = 1;
+    ci.vertex_input_state.vertex_attributes = at;
+    ci.vertex_input_state.num_vertex_attributes = 4;
+    ci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    ci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    ci.depth_stencil_state.enable_depth_test = true;
+    ci.depth_stencil_state.enable_depth_write = true;
+    ci.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; /* (the GS's ZTST 2, as the stage) */
+    cds[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    cds[0].blend_state.color_write_mask = 0xF;
+    cds[0].blend_state.enable_color_write_mask = true;
+    cds[1].format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+    cds[1].blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R;
+    cds[1].blend_state.enable_color_write_mask = true;
+    ci.target_info.color_target_descriptions = cds;
+    ci.target_info.num_color_targets = 2;
+    ci.target_info.depth_stencil_format = sDepthFormat;
+    ci.target_info.has_depth_stencil_target = true;
+    sNatPipe = SDL_CreateGPUGraphicsPipeline(sDev, &ci);
+    if (sNatPipe == NULL) {
+        fprintf(stderr, "bt3: native map: pipeline: %s\n", SDL_GetError());
+    }
+}
+
+static void nat_free(void) {
+    uint32_t i;
+    if (sNatVb != NULL) { SDL_ReleaseGPUBuffer(sDev, sNatVb); sNatVb = NULL; }
+    if (sNatIb != NULL) { SDL_ReleaseGPUBuffer(sDev, sNatIb); sNatIb = NULL; }
+    for (i = 0; i < sNatTexN; i++) {
+        if (sNatTex[i] != NULL) { SDL_ReleaseGPUTexture(sDev, sNatTex[i]); }
+    }
+    free(sNatTex);
+    sNatTex = NULL;
+    sNatTexN = 0;
+}
+
+int GsGpuNat_Load(const PortNatJob *job) {
+    if (sDev == NULL || sNatPipe == NULL) {
+        return 0;
+    }
+    if (job == NULL) {
+        sNatWant = -1;
+        return 1;
+    }
+    if (sNatWant != 0) {
+        return 2; /* (the renderer has not taken the last request yet: asked again next frame) */
+    }
+    free(sNatJobTex);
+    sNatJob = *job;
+    sNatJobTex = malloc(sizeof(PortNatTex) * (job->ntex ? job->ntex : 1));
+    memcpy(sNatJobTex, job->tex, sizeof(PortNatTex) * job->ntex);
+    sNatJob.tex = sNatJobTex;
+    sNatState = 1;
+    sNatWant = 1;
+    return 1;
+}
+
+int GsGpuNat_State(void) {
+    return sNatState;
+}
+
+/* One piece to copy from the file to the card: a range of a buffer, or one level of a texture. */
+typedef struct NatItem { long off; uint32_t bytes; SDL_GPUBuffer *buf; uint32_t at; SDL_GPUTexture *tex; uint32_t level, w, h; } NatItem;
+
+static int nat_flush(SDL_GPUTransferBuffer *tb, NatItem *items, int n) {
+    SDL_GPUCommandBuffer *c = SDL_AcquireGPUCommandBuffer(sDev);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(c);
+    SDL_GPUFence *f;
+    uint32_t at = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        if (items[i].buf != NULL) {
+            SDL_GPUTransferBufferLocation src;
+            SDL_GPUBufferRegion dst;
+            src.transfer_buffer = tb;
+            src.offset = at;
+            dst.buffer = items[i].buf;
+            dst.offset = items[i].at;
+            dst.size = items[i].bytes;
+            SDL_UploadToGPUBuffer(cp, &src, &dst, false);
+        } else {
+            SDL_GPUTextureTransferInfo src;
+            SDL_GPUTextureRegion dst;
+            SDL_zero(src);
+            SDL_zero(dst);
+            src.transfer_buffer = tb;
+            src.offset = at;
+            dst.texture = items[i].tex;
+            dst.mip_level = items[i].level;
+            dst.w = items[i].w;
+            dst.h = items[i].h;
+            dst.d = 1;
+            SDL_UploadToGPUTexture(cp, &src, &dst, false);
+        }
+        at += (items[i].bytes + 15) & ~15u;
+    }
+    SDL_EndGPUCopyPass(cp);
+    f = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+    if (f == NULL) {
+        return 0;
+    }
+    SDL_WaitForGPUFences(sDev, true, &f, 1);
+    SDL_ReleaseGPUFence(sDev, f);
+    return 1;
+}
+
+#define NAT_CHUNK (32u << 20)
+static void nat_service(void) {
+    SDL_GPUTransferBufferCreateInfo ti;
+    SDL_GPUBufferCreateInfo bi;
+    SDL_GPUTransferBuffer *tb;
+    NatItem items[256];
+    int n = 0, ok = 1;
+    uint32_t used = 0, i, k;
+    FILE *fp;
+    uint64_t t0 = gpu_now(), total = 0;
+
+    if (sNatWant == 0) {
+        return;
+    }
+    if (sNatWant < 0) {
+        nat_free();
+        sNatState = 0;
+        sNatWant = 0;
+        return;
+    }
+    nat_free();
+    fp = fopen(sNatJob.path, "rb");
+    if (fp == NULL) {
+        fprintf(stderr, "bt3: native map: cannot open %s\n", sNatJob.path);
+        sNatState = -1;
+        sNatWant = 0;
+        return;
+    }
+    SDL_zero(bi);
+    bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    bi.size = sNatJob.nvert * 32;
+    sNatVb = SDL_CreateGPUBuffer(sDev, &bi);
+    bi.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+    bi.size = sNatJob.nidx * 4;
+    sNatIb = SDL_CreateGPUBuffer(sDev, &bi);
+    sNatTex = calloc(sNatJob.ntex ? sNatJob.ntex : 1, sizeof(SDL_GPUTexture *));
+    sNatTexN = sNatJob.ntex;
+    SDL_zero(ti);
+    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    ti.size = NAT_CHUNK;
+    tb = SDL_CreateGPUTransferBuffer(sDev, &ti);
+    if (sNatVb == NULL || sNatIb == NULL || tb == NULL) {
+        fprintf(stderr, "bt3: native map: buffers: %s\n", SDL_GetError());
+        ok = 0;
+    }
+    /* the pieces, in file order: the vertices and indices in chunks, then each texture level by level */
+    for (k = 0; ok && k < 2 + sNatJob.ntex; k++) {
+        uint32_t pieces = 1, lv;
+        if (k < 2) {
+            uint32_t bytes = k == 0 ? sNatJob.nvert * 32 : sNatJob.nidx * 4;
+            pieces = (bytes + NAT_CHUNK - 1) / NAT_CHUNK;
+            for (i = 0; i < pieces && ok; i++) {
+                NatItem it;
+                SDL_zero(it);
+                it.buf = k == 0 ? sNatVb : sNatIb;
+                it.at = i * NAT_CHUNK;
+                it.off = (k == 0 ? sNatJob.vOff : sNatJob.iOff) + (long)it.at;
+                it.bytes = bytes - it.at < NAT_CHUNK ? bytes - it.at : NAT_CHUNK;
+                if (n == 256 || used + it.bytes > NAT_CHUNK) {
+                    ok = nat_flush(tb, items, n);
+                    n = 0, used = 0;
+                }
+                {
+                    uint8_t *p = SDL_MapGPUTransferBuffer(sDev, tb, false);
+                    fseek(fp, it.off, SEEK_SET);
+                    ok = ok && p != NULL && fread(p + used, 1, it.bytes, fp) == it.bytes;
+                    SDL_UnmapGPUTransferBuffer(sDev, tb);
+                }
+                items[n++] = it;
+                used += (it.bytes + 15) & ~15u;
+                total += it.bytes;
+            }
+        } else {
+            const PortNatTex *t = &sNatJob.tex[k - 2];
+            SDL_GPUTextureCreateInfo xi;
+            SDL_GPUTextureFormat fmt = t->fmt == 1 ? SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM : t->fmt == 3 ? SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM :
+                                       SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            long off = t->offset;
+            SDL_zero(xi);
+            xi.type = SDL_GPU_TEXTURETYPE_2D;
+            xi.format = fmt;
+            xi.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            xi.width = t->w;
+            xi.height = t->h;
+            xi.layer_count_or_depth = 1;
+            xi.num_levels = t->levels;
+            if (!SDL_GPUTextureSupportsFormat(sDev, fmt, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+                fprintf(stderr, "bt3: native map: this graphics chip has no texture format %u\n", t->fmt);
+                ok = 0;
+                break;
+            }
+            sNatTex[k - 2] = SDL_CreateGPUTexture(sDev, &xi);
+            if (sNatTex[k - 2] == NULL) {
+                ok = 0;
+                break;
+            }
+            for (lv = 0; lv < t->levels && ok; lv++) {
+                uint32_t w = t->w >> lv ? t->w >> lv : 1, h = t->h >> lv ? t->h >> lv : 1;
+                NatItem it;
+                SDL_zero(it);
+                it.tex = sNatTex[k - 2];
+                it.level = lv;
+                it.w = w;
+                it.h = h;
+                it.off = off;
+                it.bytes = t->fmt == 8 ? w * h * 4 : ((w + 3) / 4) * ((h + 3) / 4) * (t->fmt == 1 ? 8u : 16u);
+                off += it.bytes;
+                if (it.bytes > NAT_CHUNK) {
+                    ok = 0;
+                    break;
+                }
+                if (n == 256 || used + it.bytes > NAT_CHUNK) {
+                    ok = nat_flush(tb, items, n);
+                    n = 0, used = 0;
+                }
+                {
+                    uint8_t *p = SDL_MapGPUTransferBuffer(sDev, tb, false);
+                    fseek(fp, it.off, SEEK_SET);
+                    ok = ok && p != NULL && fread(p + used, 1, it.bytes, fp) == it.bytes;
+                    SDL_UnmapGPUTransferBuffer(sDev, tb);
+                }
+                items[n++] = it;
+                used += (it.bytes + 15) & ~15u;
+                total += it.bytes;
+            }
+        }
+    }
+    if (ok && n > 0) {
+        ok = nat_flush(tb, items, n);
+    }
+    if (tb != NULL) {
+        SDL_ReleaseGPUTransferBuffer(sDev, tb);
+    }
+    fclose(fp);
+    if (!ok) {
+        fprintf(stderr, "bt3: native map: could not put %s on the card (%s)\n", sNatJob.path, SDL_GetError());
+        nat_free();
+        sNatState = -1;
+    } else {
+        fprintf(stderr, "bt3: native map: %u vertices, %u triangles, %u textures, %.1f MB on the card in %.0f ms\n", sNatJob.nvert,
+                sNatJob.nidx / 3, sNatJob.ntex, total / 1048576.0, (gpu_now() - t0) / 1e6);
+        sNatState = 2;
+    }
+    sNatWant = 0;
+}
+
 /* --- pipelines ---------------------------------------------------------------------------------- */
 
 /* Where the keys of the pipelines the game has used are remembered between runs. Creating a pipeline takes the
@@ -877,6 +1183,7 @@ static int vk_init(void) {
     sVu0Vs = shader(SHADER_CODE(kVu0Vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     sVu4Vs = shader(SHADER_CODE(kVu4Vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     sVu6Vs = shader(SHADER_CODE(kVu6Vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    nat_init();
     bi.size = MAX_VU_VERTS * 48;
     sVuVbuf = SDL_CreateGPUBuffer(sDev, &bi);
     ti.size = MAX_VU_VERTS * 48;
@@ -1268,7 +1575,7 @@ static int draw_joins(const GsDraw *d, uint32_t m, int pipe, uint32_t count) {
     const GsDraw *e = &gsDraws[m];
     float z;
     int split;
-    if (e->native || e->vu != d->vu || e->first != d->first + count || e->target != d->target || e->pipeline != d->pipeline ||
+    if (e->native || e->nat || d->nat || e->vu != d->vu || e->first != d->first + count || e->target != d->target || e->pipeline != d->pipeline ||
         e->tex != d->tex || e->tex_is_target != d->tex_is_target || e->sampler != d->sampler || e->src != d->src ||
         e->wall != d->wall || e->blendc != d->blendc || (d->vu && e->uniform != d->uniform) ||
         memcmp(e->mode, d->mode, sizeof(d->mode)) != 0 || memcmp(e->misc, d->misc, sizeof(d->misc)) != 0 ||
@@ -1398,6 +1705,7 @@ static void vk_frame_end(void) {
         }
     }
     sEndT[0] = gpu_now();
+    nat_service(); /* (route B: a native map to put on the card, or to let go of) */
     cmd = SDL_AcquireGPUCommandBuffer(sDev);
     /* uploads: this frame's vertices and the textures decoded for it */
     copy = SDL_BeginGPUCopyPass(cmd);
@@ -1963,6 +2271,46 @@ static void vk_frame_end(void) {
             haveFu = haveScissor = 0;
             lastBlend = -1.0f;
         }
+        if (d->nat) { /* route B: a draw of the native map, from its buffers on the card */
+            const GsNatDraw *nd = &gsNat[d->nat - 1];
+            if (sNatState == 2 && nd->tex < sNatTexN && sNatTex[nd->tex] != NULL && nd->count > 0) {
+                if (lastPipe != -2) {
+                    SDL_GPUBufferBinding ib;
+                    SDL_BindGPUGraphicsPipeline(pass, sNatPipe);
+                    vb.buffer = sNatVb;
+                    vb.offset = 0;
+                    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+                    ib.buffer = sNatIb;
+                    ib.offset = 0;
+                    SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                    lastPipe = -2;
+                    bound = -1;
+                }
+                if (lastUni != -1000 - (int)nd->uni) {
+                    const GsNatUni *nu = &gsNatUni[nd->uni];
+                    SDL_PushGPUVertexUniformData(cmd, 0, nu, 4 * (16 + 4 + 4 + 4));
+                    SDL_PushGPUFragmentUniformData(cmd, 0, nu->light, 64);
+                    lastUni = -1000 - (int)nd->uni;
+                    haveFu = 0;
+                }
+                if (sNatTex[nd->tex] != lastTex || lastSampler != -2) {
+                    SDL_GPUTextureSamplerBinding one;
+                    one.texture = sNatTex[nd->tex];
+                    one.sampler = sNatSampler;
+                    SDL_BindGPUFragmentSamplers(pass, 0, &one, 1);
+                    lastTex = sNatTex[nd->tex];
+                    lastSampler = -2;
+                }
+                if (!haveScissor || memcmp(d->scissor, lastScissor, sizeof(d->scissor)) != 0) {
+                    SDL_Rect r = tg_clip(d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3]);
+                    SDL_SetGPUScissor(pass, &r);
+                    memcpy(lastScissor, d->scissor, sizeof(lastScissor));
+                    haveScissor = 1;
+                }
+                SDL_DrawGPUIndexedPrimitives(pass, nd->count, 1, nd->first, 0, 0);
+            }
+            continue;
+        }
         if (bound != (d->vu != 0)) {
             vb.buffer = d->vu ? sVuVbuf : sVbuf;
             vb.offset = 0;
@@ -2400,6 +2748,8 @@ static void vk_frame_end(void) {
     gsVuIdxCount = 0;
     gsVuUniCount = 0;
     gsDrawCount = 0;
+    gsNatCount = 0;
+    gsNatUniCount = 0;
     gsAnchor = 0;
     gsSkipped = 0;
     gsNative = 0;

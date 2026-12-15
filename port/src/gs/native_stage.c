@@ -1,31 +1,69 @@
 /*
- * The native stage renderer (route B, 16 Dec 2026): stage geometry the PC draws itself, from buffers it keeps, in
- * place of the stage file's PS2 meshes (which the game re-sends through DMA, VIF and the vertex unit every frame).
+ * The native stage renderer (route B, 16 Dec 2026): stage geometry the PC draws itself, from buffers it keeps on
+ * the graphics card, in place of the stage file's PS2 meshes (which the game re-sends through DMA, VIF and the
+ * vertex unit every frame).
  *
- * Where it is drawn: StgModel_Draw (src/battle/stgm_a.c, PORT) queues one port-only VIF code, 0x0E ("PORT NATIVE",
- * unused by the PS2), right after the stage's main group and after loading vertex program 4 with the stage's
- * camera. gs_core.c hands that code to PortNative_Draw with VU memory 0..3, the screen matrix program 4 would use,
- * so this geometry goes through the same transform and depth rule (shaders/vu4.vert) as the stage itself: it lines
- * up with the fighters and the effects by construction, and is drawn in the frame's own order.
+ * A stage added in stages/ (plat_stages.c) may have a native map beside it: `<name>.map3d` next to `<name>.unk`.
+ * The .unk still gives the game everything else (collision, cameras, sounds, the sky); the .map3d is what is seen.
+ * When the stage starts its file is read and put on the card (gs_gpu.c, nat_service); from then on StgModel_Draw
+ * (src/battle/stgm_a.c) leaves out the stage's main group and queues one port-only VIF code, 0x0E, in its place:
+ * gs_core.c hands it here with vertex program 4's screen matrix, so the map goes through the same camera and the
+ * same depth rule (shaders/native.vert) as the stage did, and lines up with the fighters by construction.
  *
- * Step 1 (now): BT3_NATIVE_TEST=1 draws a test cube (3 m, coloured faces) at the centre of the India Mohalla ring
- * (game units: x 0, z -1100, standing on y 0; y grows down), to check the camera and the depth against the fighters.
- * BT3_NATIVE_TEST=x,y,z,size puts it elsewhere.
+ * The file (little-endian; written by Super-Characters/tools/maps/native_cook.py):
+ *   "BT3MAP3D", u32 version 1, f32 units per metre, u32 vertices, indices, draws, textures,
+ *   f32 light[16] (sun direction + exposure, sun colour + strength, sky colour + strength, ground colour),
+ *   then the vertices (32 bytes: f32 position[3] in metres, game axes (y down); s16 normal[4]; f32 uv[2];
+ *   u8 shade[4]), the indices (u32), the draws (u32 first, count, texture, flags; f32 centre[3], radius), and the
+ *   textures (u32 format (1 BC1, 3 BC3, 8 RGBA8), width, height, levels, bytes; then their bytes, levels in order).
+ *
+ * Switches (testing): BT3_NATIVE=0 never uses a native map. BT3_NATIVE_SCALE=<units per metre> overrides the file's.
+ * BT3_NATIVE_LOG=1 prints the fighters' positions and heights every two seconds (to size maps to the fighters).
+ * BT3_NATIVE_TEST=1 draws a test cube at the India Mohalla ring (step 1); BT3_NATIVE_TEST=x,y,z,size elsewhere;
+ * BT3_NATIVE_TEST=follow,<size> a cube of that size beside player 1, to the side of the line to player 2.
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "gs_internal.h"
+
+extern int BtlStage_GetId(void);
+extern void BtlCharApi_GetPos(int objId, float *out);
+extern float BtlCharApi_GetHeight(int objId);
+extern const char *PortStages_File(int stageId);
+
+typedef struct NatDrawRec { uint32_t first, count, tex, flags; float c[3], r; } NatDrawRec;
 
 static int sWanted = -1;
 static float sCube[4] = {0.0f, 0.0f, -1100.0f, 300.0f}; /* x, y (ground), z, size */
+static int sFollow;
+
+static int sStage = -1;  /* the stage whose map is loaded (or was looked for) */
+static int sHave;        /* a map for it exists and was handed to the renderer */
+static float sScale = 100.0f, sLight[16];
+static NatDrawRec *sDraws;
+static uint32_t *sRanges;
+static int sDrawN;
+static PortNatJob sJob;
+static int sJobPending;
+
+static int env_on(const char *name, int def) {
+    const char *e = getenv(name);
+    return e == NULL ? def : e[0] != '0';
+}
 
 int PortNative_Wanted(void) {
     if (sWanted < 0) {
         const char *e = getenv("BT3_NATIVE_TEST");
         sWanted = e != NULL && e[0] != '0';
-        if (sWanted && sscanf(e, "%f,%f,%f,%f", &sCube[0], &sCube[1], &sCube[2], &sCube[3]) == 4) {
-            fprintf(stderr, "bt3: native stage: test cube at %.0f %.0f %.0f, size %.0f\n", sCube[0], sCube[1], sCube[2], sCube[3]);
+        if (sWanted && strncmp(e, "follow", 6) == 0) {
+            sFollow = 1;
+            sCube[3] = e[6] == ',' ? (float)atof(e + 7) : 100.0f;
+            fprintf(stderr, "bt3: native stage: test cube beside player 1, size %.0f\n", (double)sCube[3]);
+        } else if (sWanted && sscanf(e, "%f,%f,%f,%f", &sCube[0], &sCube[1], &sCube[2], &sCube[3]) == 4) {
+            fprintf(stderr, "bt3: native stage: test cube at %.0f %.0f %.0f, size %.0f\n", (double)sCube[0], (double)sCube[1],
+                    (double)sCube[2], (double)sCube[3]);
         } else if (sWanted) {
             fprintf(stderr, "bt3: native stage: test cube at the India Mohalla ring\n");
         }
@@ -33,45 +71,200 @@ int PortNative_Wanted(void) {
     return sWanted;
 }
 
-static void put(float *o, float x, float y, float z, const float *rgb) {
-    o[0] = x, o[1] = y, o[2] = z, o[3] = 1.0f;          /* position (world, game units) */
-    o[4] = rgb[0], o[5] = rgb[1], o[6] = rgb[2], o[7] = 128.0f; /* colour, 0..255 (128 = normal) */
-    o[8] = 0.0f, o[9] = 0.0f, o[10] = 1.0f, o[11] = 0.0f;  /* texture coordinates (not used: no texture) */
+static void unload(void) {
+    if (sHave) {
+        GsGpuNat_Load(NULL);
+    }
+    sHave = 0;
+    free(sDraws);
+    free(sRanges);
+    free(sJob.tex);
+    sDraws = NULL;
+    sRanges = NULL;
+    sJob.tex = NULL;
+    sDrawN = 0;
+    sJobPending = 0;
 }
 
-/* One draw queued by the game (id: which; 0 = the test cube). screen: the camera matrix of vertex program 4. */
-void PortNative_Draw(int id, const float *screen) {
-    static const float col[6][3] = {{230, 60, 60}, {60, 200, 60}, {70, 90, 240}, {240, 220, 60}, {240, 240, 240}, {200, 80, 220}};
-    float h, x0, x1, y0, y1, z0, z1, v[4 * 12];
-    /* the four corners of each face, as a strip (0 1 2 3 = two triangles) */
-    float f[6][4][3];
-    int i, k;
+/* Reads the map's table of contents (not its data: the renderer reads that straight into the card's memory). */
+static int open_map(int stage) {
+    const char *unk = PortStages_File(stage);
+    char path[512], magic[8], *dot, *slash;
+    uint32_t head[6], i;
+    float light[16];
+    long at;
+    FILE *fp;
 
-    (void)id;
-    if (!PortNative_Wanted()) {
+    if (unk == NULL || !env_on("BT3_NATIVE", 1)) {
+        return 0;
+    }
+    snprintf(path, sizeof(path), "%s", unk);
+    dot = strrchr(path, '.');
+    slash = strrchr(path, '/');
+    if (dot == NULL || (slash != NULL && dot < slash)) {
+        return 0;
+    }
+    snprintf(dot, sizeof(path) - (size_t)(dot - path), ".map3d");
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    /* head: version, scale (as bits), vertices, indices, draws, textures */
+    if (fread(magic, 1, 8, fp) != 8 || memcmp(magic, "BT3MAP3D", 8) != 0 || fread(head, 4, 6, fp) != 6 || head[0] != 1 ||
+        fread(light, 4, 16, fp) != 16) {
+        fprintf(stderr, "bt3: native map: %s is not a map this version reads\n", path);
+        fclose(fp);
+        return 0;
+    }
+    memcpy(&sScale, &head[1], 4);
+    if (getenv("BT3_NATIVE_SCALE") != NULL) {
+        sScale = (float)atof(getenv("BT3_NATIVE_SCALE"));
+    }
+    memcpy(sLight, light, sizeof(sLight));
+    memset(&sJob, 0, sizeof(sJob));
+    snprintf(sJob.path, sizeof(sJob.path), "%s", path);
+    sJob.nvert = head[2];
+    sJob.nidx = head[3];
+    sDrawN = (int)head[4];
+    sJob.ntex = head[5];
+    at = 8 + 6 * 4 + 16 * 4;
+    sJob.vOff = at;
+    at += (long)sJob.nvert * 32;
+    sJob.iOff = at;
+    at += (long)sJob.nidx * 4;
+    sDraws = malloc(sizeof(NatDrawRec) * (size_t)(sDrawN ? sDrawN : 1));
+    sRanges = malloc(sizeof(uint32_t) * 3 * (size_t)(sDrawN ? sDrawN : 1));
+    sJob.tex = calloc(sJob.ntex ? sJob.ntex : 1, sizeof(PortNatTex));
+    fseek(fp, at, SEEK_SET);
+    if ((int)fread(sDraws, sizeof(NatDrawRec), (size_t)sDrawN, fp) != sDrawN) {
+        fclose(fp);
+        unload();
+        return 0;
+    }
+    at += (long)sizeof(NatDrawRec) * sDrawN;
+    for (i = 0; i < sJob.ntex; i++) {
+        uint32_t t[5];
+        if (fread(t, 4, 5, fp) != 5) {
+            fclose(fp);
+            unload();
+            return 0;
+        }
+        sJob.tex[i].fmt = t[0], sJob.tex[i].w = t[1], sJob.tex[i].h = t[2], sJob.tex[i].levels = t[3], sJob.tex[i].bytes = t[4];
+        sJob.tex[i].offset = at + 20;
+        at += 20 + (long)t[4];
+        fseek(fp, at, SEEK_SET);
+    }
+    fclose(fp);
+    fprintf(stderr, "bt3: native map: %s (%u triangles, %d draws, %u textures, %.0f units a metre)\n", path, sJob.nidx / 3, sDrawN,
+            sJob.ntex, (double)sScale);
+    return 1;
+}
+
+/* Each frame, from StgModel_Draw: 1 when the stage being drawn has its native map on the card (the stage's own
+   main group is then left out). Starts the loading when the stage changes. */
+int PortNative_Active(void) {
+    int stage = BtlStage_GetId();
+
+    if (stage != sStage) {
+        unload();
+        sStage = stage;
+        if (open_map(stage)) {
+            sJobPending = 1;
+        }
+    }
+    if (sJobPending) {
+        int r = GsGpuNat_Load(&sJob);
+        if (r == 1) {
+            sJobPending = 0;
+            sHave = 1;
+        } else if (r == 0) {
+            sJobPending = 0; /* (not the SDL_GPU renderer: the stage as it was) */
+        }
+    }
+    return sHave && GsGpuNat_State() == 2;
+}
+
+/* BT3_NATIVE_LOG: where the fighters are, and how tall (game units), every two seconds of drawing. */
+static void log_fighters(void) {
+    static int every = -1;
+    static unsigned n;
+    float p0[4] __attribute__((aligned(16))), p1[4] __attribute__((aligned(16)));
+
+    if (every < 0) {
+        every = env_on("BT3_NATIVE_LOG", 0) ? 120 : 0;
+    }
+    if (every == 0 || ++n % (unsigned)every != 0) {
         return;
     }
+    BtlCharApi_GetPos(0, p0);
+    BtlCharApi_GetPos(1, p1);
+    fprintf(stderr, "bt3: native: p1 %.1f %.1f %.1f height %.2f | p2 %.1f %.1f %.1f height %.2f\n", (double)p0[0], (double)p0[1],
+            (double)p0[2], (double)BtlCharApi_GetHeight(0), (double)p1[0], (double)p1[1], (double)p1[2],
+            (double)BtlCharApi_GetHeight(1));
+}
+
+static void put(float *o, float x, float y, float z, const float *rgb) {
+    o[0] = x, o[1] = y, o[2] = z, o[3] = 1.0f;
+    o[4] = rgb[0], o[5] = rgb[1], o[6] = rgb[2], o[7] = 128.0f;
+    o[8] = 0.0f, o[9] = 0.0f, o[10] = 1.0f, o[11] = 0.0f;
+}
+
+static void draw_cube(const float *screen) {
+    static const float col[6][3] = {{230, 60, 60}, {60, 200, 60}, {70, 90, 240}, {240, 220, 60}, {240, 240, 240}, {200, 80, 220}};
+    float h, x0, x1, y0, y1, z0, z1, v[4 * 12], c[3];
+    int i, k;
+
+    c[0] = sCube[0], c[1] = sCube[1], c[2] = sCube[2];
+    if (sFollow) { /* beside player 1, a cube and a half to the side of the line to player 2, at its feet */
+        float p0[4] __attribute__((aligned(16))), p1[4] __attribute__((aligned(16))), dx, dz, len;
+        BtlCharApi_GetPos(0, p0);
+        BtlCharApi_GetPos(1, p1);
+        dx = p1[0] - p0[0], dz = p1[2] - p0[2];
+        len = dx * dx + dz * dz > 1e-6f ? 1.0f / __builtin_sqrtf(dx * dx + dz * dz) : 0.0f;
+        c[0] = p0[0] - dz * len * sCube[3] * 1.5f;
+        c[1] = p0[1];
+        c[2] = p0[2] + dx * len * sCube[3] * 1.5f;
+    }
     h = sCube[3] * 0.5f;
-    x0 = sCube[0] - h, x1 = sCube[0] + h;
-    y1 = sCube[1], y0 = sCube[1] - sCube[3]; /* standing on the ground: y grows down */
-    z0 = sCube[2] - h, z1 = sCube[2] + h;
+    x0 = c[0] - h, x1 = c[0] + h;
+    y1 = c[1], y0 = c[1] - sCube[3];
+    z0 = c[2] - h, z1 = c[2] + h;
     {
         const float F[6][4][3] = {
-            {{x0, y0, z0}, {x1, y0, z0}, {x0, y1, z0}, {x1, y1, z0}}, /* north */
-            {{x1, y0, z1}, {x0, y0, z1}, {x1, y1, z1}, {x0, y1, z1}}, /* south */
-            {{x0, y0, z1}, {x0, y0, z0}, {x0, y1, z1}, {x0, y1, z0}}, /* west */
-            {{x1, y0, z0}, {x1, y0, z1}, {x1, y1, z0}, {x1, y1, z1}}, /* east */
-            {{x0, y0, z1}, {x1, y0, z1}, {x0, y0, z0}, {x1, y0, z0}}, /* top */
-            {{x0, y1, z0}, {x1, y1, z0}, {x0, y1, z1}, {x1, y1, z1}}, /* bottom */
+            {{x0, y0, z0}, {x1, y0, z0}, {x0, y1, z0}, {x1, y1, z0}},
+            {{x1, y0, z1}, {x0, y0, z1}, {x1, y1, z1}, {x0, y1, z1}},
+            {{x0, y0, z1}, {x0, y0, z0}, {x0, y1, z1}, {x0, y1, z0}},
+            {{x1, y0, z0}, {x1, y0, z1}, {x1, y1, z0}, {x1, y1, z1}},
+            {{x0, y0, z1}, {x1, y0, z1}, {x0, y0, z0}, {x1, y0, z0}},
+            {{x0, y1, z0}, {x1, y1, z0}, {x0, y1, z1}, {x1, y1, z1}},
         };
-        for (i = 0; i < 6; i++) for (k = 0; k < 4; k++) f[i][k][0] = F[i][k][0], f[i][k][1] = F[i][k][1], f[i][k][2] = F[i][k][2];
-    }
-    /* PRIM: triangle strip (4), Gouraud colours (bit 3), no texture, no blending: the cube's own colours */
-    Gs_RegWrite(0, 0x0C);
-    for (i = 0; i < 6; i++) {
-        for (k = 0; k < 4; k++) {
-            put(&v[k * 12], f[i][k][0], f[i][k][1], f[i][k][2], col[i]);
+        Gs_RegWrite(0, 0x0C); /* PRIM: triangle strip, Gouraud, no texture */
+        for (i = 0; i < 6; i++) {
+            for (k = 0; k < 4; k++) {
+                put(&v[k * 12], F[i][k][0], F[i][k][1], F[i][k][2], col[i]);
+            }
+            GsGpu_DrawVu4(0, v, 4, screen);
         }
-        GsGpu_DrawVu4(0, v, 4, screen);
+    }
+}
+
+/* One draw queued by the game (VIF code 0x0E). screen: the camera matrix of vertex program 4. */
+void PortNative_Draw(int id, const float *screen) {
+    (void)id;
+    log_fighters();
+    if (sHave && GsGpuNat_State() == 2 && sDrawN > 0) {
+        int i;
+        for (i = 0; i < sDrawN; i++) {
+            sRanges[i * 3] = sDraws[i].first;
+            sRanges[i * 3 + 1] = sDraws[i].count;
+            sRanges[i * 3 + 2] = sDraws[i].tex;
+        }
+        Gs_RegWrite(0, 0x0C); /* (PRIM for the draw state: triangles, no GS texture; the map has its own) */
+        for (i = 0; i < sDrawN; i += 1024) {
+            GsGpu_DrawNat(0, screen, sScale, sLight, &sRanges[i * 3], sDrawN - i < 1024 ? sDrawN - i : 1024);
+        }
+    }
+    if (PortNative_Wanted()) {
+        draw_cube(screen);
     }
 }

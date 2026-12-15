@@ -354,6 +354,11 @@ void StgModel_Draw(void *view) {
     s32 j;
     s32 k;
     u32 chain;
+#ifdef PORT
+    extern int PortNative_Active(void);
+    extern int PortNative_Wanted(void);
+    s32 native;
+#endif
 
     if (Battle_GetWork()->flags & 0x2000) {
         return;
@@ -361,6 +366,9 @@ void StgModel_Draw(void *view) {
     if (gBtlStage->flags & 1) {
         return;
     }
+#ifdef PORT
+    native = PortNative_Active(); /* route B: the stage's native map is on the card (port/src/gs/native_stage.c) */
+#endif
     mdl = gBtlStage->mdl;
     vis = gBtlStage->vis;
     StgModel_SetDrawEnv();
@@ -395,7 +403,11 @@ void StgModel_Draw(void *view) {
 #ifdef PORT
     sPortTexAnimTick++;
 #endif
+#ifdef PORT
+    if (mdl->grp[STGM_GRP_MAIN].count != 0 && !native) { /* (with a native map, it is drawn in its place below) */
+#else
     if (mdl->grp[STGM_GRP_MAIN].count != 0) {
+#endif
         mtx = ((StgMView *)view)->mtx100;
         Vu1Pkt_LoadProg4(mtx);
         mats = mdl->grp[STGM_GRP_MAIN].mats;
@@ -480,9 +492,8 @@ void StgModel_Draw(void *view) {
         /* Route B (16 Dec 2026): the native stage renderer's draws (port/src/gs/native_stage.c), in the stage's
            place in the frame: vertex program 4 with this view's camera, then the port-only VIF code 0x0E that
            gs_core.c hands to it. */
-        extern int PortNative_Wanted(void);
         u32 *p;
-        if (PortNative_Wanted()) {
+        if (native || PortNative_Wanted()) {
             Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);
             p = Dma_Alloc(0x10);
             p[0] = VU1_DMA_CNT;
