@@ -475,6 +475,24 @@ void StgModel_Draw(void *view) {
         }
     }
 
+#ifdef PORT
+    {
+        /* Route B (16 Dec 2026): the native stage renderer's draws (port/src/gs/native_stage.c), in the stage's
+           place in the frame: vertex program 4 with this view's camera, then the port-only VIF code 0x0E that
+           gs_core.c hands to it. */
+        extern int PortNative_Wanted(void);
+        u32 *p;
+        if (PortNative_Wanted()) {
+            Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);
+            p = Dma_Alloc(0x10);
+            p[0] = VU1_DMA_CNT;
+            p[1] = 0;
+            p[2] = VU1_VIF_NOP;
+            p[3] = 0x0E000000; /* PORT NATIVE, draw 0 */
+            prog = 0;
+        }
+    }
+#endif
     StgModel_DrawAnims();
 
     if (BtlStage_GetId() == 8) {

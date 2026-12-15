@@ -71,6 +71,7 @@ static inline float clampf(float v) {
 
 /* ---------------------------------------------------------------------------------------------- VIF1 side */
 
+const float *GsVu1_Screen(void) { return (const float *)vu.mem; } /* VU memory 0..3: program 4's screen matrix */
 void GsVu1_SetCycle(uint32_t cl, uint32_t wl) { vu.cl = cl; vu.wl = wl; }
 void GsVu1_SetBase(uint32_t v) { vu.base = v & 0x3FF; }
 void GsVu1_SetOffset(uint32_t v) { vu.ofst = v & 0x3FF; vu.dbf = 0; vu.tops = vu.base; }

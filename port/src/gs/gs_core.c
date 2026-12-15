@@ -1086,6 +1086,12 @@ static void vif(const uint32_t *w, uint32_t count) {
             gDrawVuNs += now_ns() - t0;
             break;
         }
+        case 0x0E: { /* PORT NATIVE (route B: native_stage.c): a draw of the native stage renderer, with the camera
+                        matrix vertex program 4 holds (VU memory 0..3) */
+            extern void PortNative_Draw(int id, const float *screen);
+            PortNative_Draw((int)imm, GsVu1_Screen());
+            break;
+        }
         case 0x20: need = 1; break;
         case 0x30: case 0x31: need = 4; break;
         case 0x4A: need = (num ? num : 256) * 2; break;
