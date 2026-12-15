@@ -168,6 +168,7 @@ static int sGlowIsGlare; /* the glow chain under way is the sky's glare (gfxm_a.
 static int sBlockSample; /* the draw being set up reads a work buffer at the GS's 1x (orig.x): pipeline_get, key bit 25 */
 static int sTexPackOn = 1; /* the setting: use the texture pack (if one was found) */
 int gsAnchor;
+volatile Uint64 gsLoadingSeenMs; /* when a loading page was last drawn */
 static int sEdgeTop; /* widescreen menus, part 18: 1, only pieces starting in the page's top 200 lines go to an edge (gs_marker.c,
                          PORT_MENU_PAGE_EDGE_TOP: Character Reference's pages of a character, their window below in the middle);
                          2, the pieces right of x 100 above line 400 against the right edge (PORT_MENU_PAGE_LIST: its list) */
@@ -3284,6 +3285,9 @@ void GsGpu_Native(int effect) {
     if (effect >= 0x15 && effect <= 0x18) {
         /* 5/6: extended life bar; 7: loading page; 8: an announcement and all its effect layers. */
         gsAnchor = effect - 0x10;
+        if (effect == 0x17) {
+            gsLoadingSeenMs = SDL_GetTicks(); /* (ui.cpp cards_draw: a news card over the loading page) */
+        }
         return;
     }
     if (effect >= 0x10 && effect <= 0x14) {

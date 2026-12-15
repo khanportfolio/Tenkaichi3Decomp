@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include <stdint.h>
 #include "imgui.h"
@@ -313,6 +314,112 @@ static SDL_GPUTexture *bar_texture(const char *file, const unsigned char *png, s
 static SDL_GPUTexture *sLobbyBg, *sLobbyP[2];
 static float sLobbyBgShape = 16.0f / 9.0f, sLobbyPShape[2] = {0.6f, 0.6f};
 static bool sLobbyTried;
+
+// News cards (15 Dec 2026, the user's 300 cards, tbo/ui/cards/001.png ...): one card over the screen for 4.5 s when
+// the game starts and whenever a loading page shows. A shuffled order kept in tbo/ui/cards/order.txt (seed, place),
+// so a player sees every card once before any comes again, and each copy of the game has its own order.
+extern "C" volatile Uint64 gsLoadingSeenMs;
+static SDL_GPUTexture *sCardTex;
+static float sCardShape = 16.0f / 9.0f;
+static Uint64 sCardUntil, sCardLast;
+static int sCardCount = -1;
+static bool sCardStarted;
+
+static void card_free(void) {
+    if (sCardTex != NULL) {
+        if (sGL) {
+            GsGl_StripTextureFree((unsigned)(intptr_t)sCardTex);
+        } else {
+            SDL_ReleaseGPUTexture(sDevice, sCardTex);
+        }
+        sCardTex = NULL;
+    }
+}
+
+static void card_next(void) {
+    char path[64];
+    if (sCardCount < 0) {
+        sCardCount = 0;
+        while (sCardCount < 999) {
+            SDL_snprintf(path, sizeof(path), "tbo/ui/cards/%03d.png", sCardCount + 1);
+            if (!SDL_GetPathInfo(path, NULL)) {
+                break;
+            }
+            sCardCount++;
+        }
+        fprintf(stderr, "bt3: news cards: %d\n", sCardCount);
+    }
+    if (sCardCount == 0) {
+        return;
+    }
+    unsigned long long seed = 0;
+    int place = 0;
+    FILE *f = fopen("tbo/ui/cards/order.txt", "r");
+    if (f != NULL) {
+        if (fscanf(f, "%llu %d", &seed, &place) != 2) {
+            seed = 0;
+        }
+        fclose(f);
+    }
+    if (seed == 0 || place >= sCardCount || place < 0) { // (a new round: a new order)
+        seed = (unsigned long long)SDL_GetPerformanceCounter() ^ ((unsigned long long)time(NULL) << 20) | 1ull;
+        place = 0;
+    }
+    int *order = (int *)malloc(sizeof(int) * (size_t)sCardCount);
+    if (order == NULL) {
+        return;
+    }
+    unsigned long long r = seed;
+    for (int i = 0; i < sCardCount; i++) {
+        order[i] = i;
+    }
+    for (int i = sCardCount - 1; i > 0; i--) {
+        r = r * 6364136223846793005ull + 1442695040888963407ull;
+        int j = (int)((r >> 33) % (unsigned long long)(i + 1));
+        int t = order[i]; order[i] = order[j]; order[j] = t;
+    }
+    int pick = order[place];
+    free(order);
+    f = fopen("tbo/ui/cards/order.txt", "w");
+    if (f != NULL) {
+        fprintf(f, "%llu %d\n", seed, place + 1);
+        fclose(f);
+    }
+    card_free();
+    SDL_snprintf(path, sizeof(path), "tbo/ui/cards/%03d.png", pick + 1);
+    sCardTex = bar_texture(path, NULL, 0, &sCardShape);
+}
+
+static void cards_draw(void) {
+    Uint64 now = SDL_GetTicks();
+    bool loading = gsLoadingSeenMs != 0 && now - gsLoadingSeenMs < 300;
+    if (!sCardStarted || (loading && now > sCardUntil && now - sCardLast > 8000)) {
+        sCardStarted = true;
+        card_next();
+        sCardUntil = now + 4500;
+        sCardLast = now;
+    }
+    if (sCardTex == NULL) {
+        return;
+    }
+    if (now > sCardUntil) {
+        card_free();
+        return;
+    }
+    ImGuiIO &io = ImGui::GetIO();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    float bw = W, bh = W / sCardShape; // (the whole card shows, black around it)
+    if (bh > H) {
+        bh = H;
+        bw = H * sCardShape;
+    }
+    Uint64 left = sCardUntil - now, in = now - (sCardUntil - 4500);
+    float a = left < 400 ? (float)left / 400.0f : in < 300 ? (float)in / 300.0f : 1.0f;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, (int)(255 * a)));
+    dl->AddImage(ImTextureRef((ImTextureID)(intptr_t)sCardTex), ImVec2((W - bw) * 0.5f, (H - bh) * 0.5f),
+                 ImVec2((W + bw) * 0.5f, (H + bh) * 0.5f), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * a)));
+}
 
 static void lobby_draw(bool joined) {
     if (!sLobbyTried) {
@@ -3941,6 +4048,7 @@ static bool frame_build(void) {
     if (bars) {
         bars_draw();
     }
+    cards_draw();
     ModsUi_Draw(); // (the script mods' shapes over the picture: gs/mods_ui.cpp)
     if (sOpen) {
         if (sNet) {
