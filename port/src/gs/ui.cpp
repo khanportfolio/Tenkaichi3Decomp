@@ -2220,6 +2220,14 @@ static void misc_tab(void) {
     }
     ImGui::SetItemTooltip("The pointer is hidden over the game and shown in this window, the online windows, the\n"
                           "question before the game closes and while a chat line is typed.");
+    bool explore = Port_Setting("explore", 0) != 0;
+    if (ImGui::Checkbox("Explore mode (no lock-on: walk anywhere, turn the camera)", &explore)) {
+        Port_SettingSave("explore", explore);
+        Port_SettingsWrite();
+    }
+    ImGui::SetItemTooltip("Your fighter does not lock on to the opponent: the stick (W A S D) walks towards where the\n"
+                          "camera looks, and the right stick, Q / E or the mouse turn the camera. The computer player\n"
+                          "still fights. Offline only: an online match always plays with lock-on.");
     bool quickSave = Port_Setting("save_quick", 1) != 0;
     if (ImGui::Checkbox("Quick saving", &quickSave)) {
         Port_SettingSave("save_quick", quickSave);

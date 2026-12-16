@@ -391,6 +391,25 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
     ChrCam *cam = &chr->cam;
     f32 d;
 
+#ifdef PORT
+    {
+        /* Explore mode (btl_char_flag.c): the right stick (keys Q / E) and the mouse turn the camera around the
+           fighter; the left stick then walks towards where the camera looks. */
+        extern s32 BtlChar_ExploreOn(void *chr);
+        extern float PortInput_MouseTurnTake(void);
+        if (BtlChar_ExploreOn(chr)) {
+            extern void *BtlChar_GetPad(void *chr);
+            f32 rx = *(f32 *)((u8 *)BtlChar_GetPad(chr) + 0x138); /* Pad.right[0] (include/sys/pad.h) */
+            f32 turn = PortInput_MouseTurnTake() * 0.004f;
+            if (__builtin_fabsf(rx) > 0.2f) {
+                turn += rx * 0.05f;
+            }
+            cam->yaw = BtlUtil_WrapAngle(cam->yaw + turn);
+            return;
+        }
+    }
+#endif
+
     if (BtlChar_TestFlag(chr, 0xC9)) {
         cam->yaw = BtlUtil_WrapAngle(cam->yaw + BtlInput_GetStickX(chr) * 0.0333333333f);
         if (BtlInput_TestAction(chr, 0x61, 1)) {

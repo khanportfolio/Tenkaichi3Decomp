@@ -149,9 +149,35 @@ s32 BtlChar_IsFlagDropped(BtlFlagChr *chr, u32 n) {
     return (prev & ~cur & m) != 0;
 }
 
+#ifdef PORT
+/* Explore mode (port setting "explore", 16 Dec 2026): a fighter a player controls never locks on, so the stick moves
+   it freely and the camera turns behind it (the game's own no-lock-on state). Offline only (both sides of an online
+   match must play the same game); the CPU still locks on. */
+extern int Port_Setting(const char *name, int def);
+extern int Port_NetActive(void);
+extern s32 BattleSide_IsCpu(s32 side);
+s32 BtlChar_ExploreOn(BtlFlagChr *chr) {
+    s32 side;
+
+    if (Port_NetActive() || !Port_Setting("explore", 0)) {
+        return 0;
+    }
+    side = chr == BtlChar_Get(0) ? 0 : chr == BtlChar_Get(1) ? 1 : -1;
+    return side >= 0 && !BattleSide_IsCpu(side);
+}
+#endif
+
 /* Lock-on: drops flag 5 on flags 0x93 / 0xB2, and raises 0x13 and 5 when the opponent is within range. */
 void BtlChar_UpdateLockOn(BtlFlagChr *chr) {
     f32 range;
+
+#ifdef PORT
+    if (BtlChar_ExploreOn(chr)) {
+        BtlChar_ClearFlag(chr, 5);
+        BtlChar_ClearFlag(chr, 0x13);
+        return;
+    }
+#endif
 
     if (BtlChar_TestFlag(chr, 0x93)) {
         BtlChar_ClearFlag(chr, 5);

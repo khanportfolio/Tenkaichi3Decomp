@@ -53,7 +53,7 @@ static const struct { const char *name, *label; unsigned bit; int key; int pad; 
     {"ls_up", "Left stick up", 0, SDL_SCANCODE_W, -1}, {"ls_down", "Left stick down", 0, SDL_SCANCODE_S, -1},
     {"ls_left", "Left stick left", 0, SDL_SCANCODE_A, -1}, {"ls_right", "Left stick right", 0, SDL_SCANCODE_D, -1},
     {"rs_up", "Right stick up", 0, 0, -1}, {"rs_down", "Right stick down", 0, 0, -1},
-    {"rs_left", "Right stick left", 0, 0, -1}, {"rs_right", "Right stick right", 0, 0, -1},
+    {"rs_left", "Right stick left", 0, SDL_SCANCODE_Q, -1}, {"rs_right", "Right stick right", 0, SDL_SCANCODE_E, -1},
 };
 
 static int sKeys[2][PORT_ACTIONS], sPadBtn[2][PORT_PAD_BUTTONS], sPadSlot[2];
@@ -245,7 +245,16 @@ int Port_EscTake(void) {
     return hit;
 }
 
+/* Explore mode (btl_char_cam_modes.c): sideways mouse movement over the game turns the camera; taken once a frame. */
+static SDL_AtomicInt sMouseTurn;
+float PortInput_MouseTurnTake(void) {
+    return (float)SDL_SetAtomicInt(&sMouseTurn, 0);
+}
+
 int PortInput_GameEvent(const SDL_Event *ev) {
+    if (ev->type == SDL_EVENT_MOUSE_MOTION) {
+        SDL_AddAtomicInt(&sMouseTurn, (int)ev->motion.xrel);
+    }
     if (ev->type == SDL_EVENT_DROP_FILE && ev->drop.data != NULL) {
         SDL_LockSpinlock(&sDropLock);
         SDL_snprintf(sDropPath, sizeof(sDropPath), "%s", ev->drop.data);
