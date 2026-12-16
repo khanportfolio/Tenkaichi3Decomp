@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "gs_internal.h"
 
 extern int BtlStage_GetId(void);
@@ -393,19 +394,58 @@ static void draw_cube(const float *screen) {
 }
 
 /* One draw queued by the game (VIF code 0x0E). screen: the camera matrix of vertex program 4. */
+/* Is a draw's ball (centre in metres, radius) at least partly in the picture? The planes come straight from the
+   screen matrix (vu4.vert: GS pixel x = s.x / s.w, y alike), the picture being 640 x 448 GS pixels from the
+   XYOFFSET, widened by a half on each side for wide screens and the lower resolutions' margins. (16 Dec 2026) */
+static int ball_seen(const float *m, const float *c, float r) {
+    float ox = (float)(gGs.xyoffset[0] & 0xFFFF) / 16.0f, oy = (float)((gGs.xyoffset[0] >> 32) & 0xFFFF) / 16.0f;
+    float lim[4][2];   /* the plane rows: a * s.x|s.y + b * s.w >= 0 */
+    float x = c[0] * sScale, y = c[1] * sScale, z = c[2] * sScale, rr = r * sScale;
+    float sx = m[0] * x + m[4] * y + m[8] * z + m[12], sy = m[1] * x + m[5] * y + m[9] * z + m[13];
+    float sw = m[3] * x + m[7] * y + m[11] * z + m[15];
+    int k;
+
+    if (ox == 0.0f || oy == 0.0f) {
+        return 1;
+    }
+    lim[0][0] = 1.0f, lim[0][1] = -(ox - 320.0f);         /* x >= left  */
+    lim[1][0] = -1.0f, lim[1][1] = ox + 960.0f;           /* x <= right */
+    lim[2][0] = 1.0f, lim[2][1] = -(oy - 224.0f);         /* y >= top   */
+    lim[3][0] = -1.0f, lim[3][1] = oy + 672.0f;           /* y <= bottom */
+    if (sw + rr * sqrtf(m[3] * m[3] + m[7] * m[7] + m[11] * m[11]) < 0.0f) {
+        return 0;   /* wholly behind the camera */
+    }
+    for (k = 0; k < 4; k++) {
+        int row = k < 2 ? 0 : 1;
+        float a = lim[k][0], b = lim[k][1];
+        float px = a * m[row] + b * m[3], py = a * m[4 + row] + b * m[7], pz = a * m[8 + row] + b * m[11];
+        float d = a * (k < 2 ? sx : sy) + b * sw;
+        float len = sqrtf(px * px + py * py + pz * pz);
+        if (len > 0.0f && d < -rr * len) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void PortNative_Draw(int id, const float *screen) {
     (void)id;
     log_fighters();
     if (sHave && GsGpuNat_State() == 2 && sDrawN > 0) {
-        int i;
+        int i, n = 0;
+        int cull = Port_Setting("map_cull", 1) != 0;
         for (i = 0; i < sDrawN; i++) {
-            sRanges[i * 3] = sDraws[i].first;
-            sRanges[i * 3 + 1] = sDraws[i].count;
-            sRanges[i * 3 + 2] = (sDraws[i].tex & 0xFFFFu) | ((sDraws[i].flags >> 8) & 0xFFFFu) << 16; /* (+ relief picture + 1) */
+            if (cull && !ball_seen(screen, sDraws[i].c, sDraws[i].r)) {
+                continue;
+            }
+            sRanges[n * 3] = sDraws[i].first;
+            sRanges[n * 3 + 1] = sDraws[i].count;
+            sRanges[n * 3 + 2] = (sDraws[i].tex & 0xFFFFu) | ((sDraws[i].flags >> 8) & 0xFFFFu) << 16; /* (+ relief picture + 1) */
+            n++;
         }
         Gs_RegWrite(0, 0x0C); /* (PRIM for the draw state: triangles, no GS texture; the map has its own) */
-        for (i = 0; i < sDrawN; i += 1024) {
-            GsGpu_DrawNat(0, screen, sScale, sLight, &sRanges[i * 3], sDrawN - i < 1024 ? sDrawN - i : 1024);
+        for (i = 0; i < n; i += 1024) {
+            GsGpu_DrawNat(0, screen, sScale, sLight, &sRanges[i * 3], n - i < 1024 ? n - i : 1024);
         }
     }
     if (PortNative_Wanted()) {
