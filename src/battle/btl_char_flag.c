@@ -156,14 +156,40 @@ s32 BtlChar_IsFlagDropped(BtlFlagChr *chr, u32 n) {
 extern int Port_Setting(const char *name, int def);
 extern int Port_NetActive(void);
 extern s32 BattleSide_IsCpu(s32 side);
-s32 BtlChar_ExploreOn(BtlFlagChr *chr) {
+/* Smart lock-on (16 Dec 2026, the user: attacks missed, fighters spun): free only while walking about. A fight button
+   (attack, ki blast, guard, the charge / special triggers) or the opponent coming near brings the lock-on back, and
+   it lets go three seconds after the last one. */
+#include "sys/pad.h"
+extern void *BtlChar_GetPad(void *chr);
+static s32 sExploreFight[2];
+static s32 explore_side(BtlFlagChr *chr) {
     s32 side;
 
     if (Port_NetActive() || !Port_Setting("explore", 0)) {
-        return 0;
+        return -1;
     }
     side = chr == BtlChar_Get(0) ? 0 : chr == BtlChar_Get(1) ? 1 : -1;
-    return side >= 0 && !BattleSide_IsCpu(side);
+    return side >= 0 && !BattleSide_IsCpu(side) ? side : -1;
+}
+s32 BtlChar_ExploreOn(BtlFlagChr *chr) {
+    s32 side = explore_side(chr);
+
+    return side >= 0 && sExploreFight[side] <= 0;
+}
+static void explore_tick(BtlFlagChr *chr) {
+    s32 side = explore_side(chr);
+    u32 held;
+
+    if (side < 0) {
+        return;
+    }
+    held = ((Pad *)BtlChar_GetPad(chr))->held;
+    if ((held & (PAD_SQUARE | PAD_TRIANGLE | PAD_CIRCLE | PAD_L1 | PAD_L2 | PAD_R2)) != 0 ||
+        BtlOpp_GetDistance(chr) < 140.0f) {
+        sExploreFight[side] = 90;
+    } else if (sExploreFight[side] > 0) {
+        sExploreFight[side]--;
+    }
 }
 #endif
 
@@ -172,6 +198,7 @@ void BtlChar_UpdateLockOn(BtlFlagChr *chr) {
     f32 range;
 
 #ifdef PORT
+    explore_tick(chr);
     if (BtlChar_ExploreOn(chr)) {
         BtlChar_ClearFlag(chr, 5);
         BtlChar_ClearFlag(chr, 0x13);
