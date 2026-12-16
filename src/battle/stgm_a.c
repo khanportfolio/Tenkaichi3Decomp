@@ -373,7 +373,7 @@ void StgModel_Draw(void *view) {
     vis = gBtlStage->vis;
     StgModel_SetDrawEnv();
 
-    if (mdl->grp[STGM_GRP_BACK].count != 0) {
+    if (mdl->grp[STGM_GRP_BACK].count != 0 && native != 2) { /* (native 2: the native map draws its own sky) */
         prog = 0;
         Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);
         mats = mdl->grp[STGM_GRP_BACK].mats;
@@ -382,13 +382,13 @@ void StgModel_Draw(void *view) {
         Dma_AddZbuf(0xE0, 0);
     }
 
-    if (!(Battle_GetWork()->flags & 0x0080000000000000)) {
+    if (!(Battle_GetWork()->flags & 0x0080000000000000) && native != 2) {
         Dma_AddZbuf(0xE0, 1);
         EftStageScroll_Draw();
         Dma_AddZbuf(0xE0, 0);
     }
 
-    if (mdl->grp[STGM_GRP_BACK2].count != 0) {
+    if (mdl->grp[STGM_GRP_BACK2].count != 0 && native != 2) {
         if (prog != 0) {
             prog = 0;
             Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);

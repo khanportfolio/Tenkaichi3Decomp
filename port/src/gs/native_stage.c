@@ -15,7 +15,8 @@
  *   f32 light[16] (sun direction + exposure, sun colour + strength, sky colour + strength, ground colour),
  *   version 2 only: f32 bake[4] (x 1 = the light is baked: shade = sqrt(light / y); z: the AgX colour curve on),
  *   f32 ground[4] (the ground light picture's rectangle: x0, z0 in metres, 1 / width, 1 / depth), u32 its texture
- *   (0xFFFFFFFF none). A vertex with shade alpha 128 is ground: its light comes from that picture,
+ *   (0xFFFFFFFF none). A vertex with shade alpha 128 is ground: its light comes from that picture; alpha 64 is the
+ *   map's own sky (drawn as its picture is, unlit; bake.w 1: the stage's sky groups and scrolling clouds are left out),
  *   then the vertices (32 bytes: f32 position[3] in metres, game axes (y down); s16 normal[4]; f32 uv[2];
  *   u8 shade[4]), the indices (u32), the draws (u32 first, count, texture, flags; f32 centre[3], radius), and the
  *   textures (u32 format (1 BC1, 3 BC3, 8 RGBA8), width, height, levels, bytes; then their bytes, levels in order).
@@ -201,7 +202,7 @@ int PortNative_Active(void) {
             sJobPending = 0; /* (not the SDL_GPU renderer: the stage as it was) */
         }
     }
-    return sHave && GsGpuNat_State() == 2;
+    return sHave && GsGpuNat_State() == 2 ? (sLight[19] > 0.5f ? 2 : 1) : 0; /* 2: with a sky of its own (bake.w) */
 }
 
 /* BT3_NATIVE_LOG: where the fighters are, and how tall (game units), every two seconds of drawing. */

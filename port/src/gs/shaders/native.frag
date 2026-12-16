@@ -50,7 +50,9 @@ void main() {
     float sun = leaf ? abs(d) * 0.85 : max(d, 0.0);
     vec3 light = amb + f.sunCol.rgb * f.sunCol.w * sun;
     vec3 rgb;
-    if (f.bake.x > 0.5) {
+    if (vCol.a > 0.15 && vCol.a < 0.35) {
+        rgb = t.rgb;                        // the map's own sky (vertex alpha 64): its picture already has the look
+    } else if (f.bake.x > 0.5) {
         // Blender's own light (Cycles: sun, sky, shadows, bounce), baked per corner, or for the ground per pixel
         vec3 L;
         if (vCol.a > 0.4 && vCol.a < 0.6) {
