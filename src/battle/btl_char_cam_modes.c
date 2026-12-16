@@ -1,5 +1,8 @@
 #include "common.h"
 #include "battle/btl_char_cam_int.h"
+#ifdef PORT
+#include "sys/pad.h"
+#endif
 
 /* The fighter camera's modes, per-frame update and cut control, 0x1C5840-0x1C7B30: the last part of
  * btl_char_cam.c (see the note at the top of that file). */
@@ -278,6 +281,11 @@ void ChrCam_CalcFree(ChrCamChr *chr, Vec4 *eye, Vec4 *rot, Vec4 *target) {
     ChrCamBody *body;
 
     body = BtlChar_GetPos(chr);
+#ifdef PORT
+    if (!(cam->yaw > -7.0f && cam->yaw < 7.0f)) { /* (Explore mode: never set while locked on; a broken angle hangs the sine) */
+        cam->yaw = body->yaw > -7.0f && body->yaw < 7.0f ? body->yaw : 0.0f;
+    }
+#endif
     one = 1.0f;
     scale = BtlCharApi_GetHeight(chr->objId);
     Vec4_Copy(&pos, &body->pos);
@@ -399,10 +407,19 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
         extern float PortInput_MouseTurnTake(void);
         if (BtlChar_ExploreOn(chr)) {
             extern void *BtlChar_GetPad(void *chr);
-            f32 rx = *(f32 *)((u8 *)BtlChar_GetPad(chr) + 0x138); /* Pad.right[0] (include/sys/pad.h) */
+            f32 rx = ((Pad *)BtlChar_GetPad(chr))->right[0];
             f32 turn = PortInput_MouseTurnTake() * 0.004f;
+            if (!(rx > -1.5f && rx < 1.5f)) { /* (not a number, or nonsense: no turn) */
+                rx = 0.0f;
+            }
             if (__builtin_fabsf(rx) > 0.2f) {
                 turn += rx * 0.05f;
+            }
+            if (!(turn > -0.5f && turn < 0.5f)) {
+                turn = 0.0f;
+            }
+            if (!(cam->yaw > -7.0f && cam->yaw < 7.0f)) { /* a broken angle would hang the game's sine (endless wrap) */
+                cam->yaw = 0.0f;
             }
             cam->yaw = BtlUtil_WrapAngle(cam->yaw + turn);
             return;

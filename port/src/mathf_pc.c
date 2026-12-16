@@ -6,6 +6,7 @@
  *
  * NOT verified against a console: see docs/port/README.md (maths harness).
  */
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 #include "port/vu0_a.h"
@@ -34,6 +35,13 @@ float Mathf_WrapAngle(float angle, float half) {
     uint32_t a = bits(angle), h = bits(half);
     uint32_t range = RefVu0_AddBits(h, h);
 
+    /* 16 Dec 2026: an angle far out of range (a broken value: the PS2's floats saturate instead of becoming
+       infinite) made the loops below endless and the game hung. Such an angle is brought near the range in one
+       step first; angles the game really uses (a few turns at most) take exactly the loops as before. */
+    if (!(angle > -4096.0f * half && angle < 4096.0f * half) && half > 0.0f) {
+        float r = fmodf(angle, half + half);
+        a = bits(r == r ? r : 0.0f);
+    }
     while (RefVu0_LtBits(a, range)) {
         a = RefVu0_AddBits(a, range);
     }
