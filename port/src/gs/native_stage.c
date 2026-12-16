@@ -158,7 +158,7 @@ static void load_sun(FILE *fp, const PortNatTex *t, float bakeK) {
 /* How much of the sun a fighter at x, y, z (game units; y down) gets: 1 in the open, down to 0.45 in deep shade, back
    towards 1 as it flies up (the ground's shadow is no longer on it 6 m up).
    1 when this map has no baked ground light, or none is drawn. */
-float PortNative_SunAt(float x, float y, float z) {
+static float sun_at(float x, float y, float z) {
     float u, v, fx, fy, a, b, c, d, l, up;
     int ix, iy;
 
@@ -178,6 +178,11 @@ float PortNative_SunAt(float x, float y, float z) {
     up = -y / sScale / 6.0f;
     up = up < 0.0f ? 0.0f : up > 1.0f ? 1.0f : up;
     return l + (1.0f - l) * up;
+}
+
+/* For game code (src/sys/gfxm_d_c.c): the sun in thousandths, a whole number (game code has no x87 for a float) */
+int PortNative_SunAt1000(float x, float y, float z) {
+    return (int)(sun_at(x, y, z) * 1000.0f + 0.5f);
 }
 
 static void unload(void) {

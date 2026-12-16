@@ -434,13 +434,13 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
         /* Explore mode (btl_char_flag.c): the right stick (keys Q / E) and the mouse turn the camera around the
            fighter; the left stick then walks towards where the camera looks. */
         extern s32 BtlChar_ExploreOn(void *chr);
-        extern float PortInput_MouseTurnTake(void);
-        extern float PortInput_MouseTiltTake(void);
+        extern s32 PortInput_MouseTurnTake(void);   /* (whole pixels: no float crosses from the port's code) */
+        extern s32 PortInput_MouseTiltTake(void);
         extern void PortInput_ExploreMark(void);
         if (BtlChar_ExploreOn(chr)) {
             extern void *BtlChar_GetPad(void *chr);
             f32 rx = ((Pad *)BtlChar_GetPad(chr))->right[0];
-            f32 turn = PortInput_MouseTurnTake() * 0.004f;
+            f32 turn = (f32)PortInput_MouseTurnTake() * 0.004f;
             if (!(rx > -1.5f && rx < 1.5f)) { /* (not a number, or nonsense: no turn) */
                 rx = 0.0f;
             }
@@ -457,7 +457,7 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
             {   /* up / down: the mouse, or the right stick held up / down */
                 extern f32 gExploreTilt;
                 f32 ry = ((Pad *)BtlChar_GetPad(chr))->right[1];
-                f32 tilt = PortInput_MouseTiltTake() * 0.003f;
+                f32 tilt = (f32)PortInput_MouseTiltTake() * 0.003f;
                 if (ry > -1.5f && ry < 1.5f && __builtin_fabsf(ry) > 0.2f) {
                     tilt += ry * 0.04f;
                 }

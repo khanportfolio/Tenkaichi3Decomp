@@ -247,11 +247,12 @@ int Port_EscTake(void) {
 
 /* Explore mode (btl_char_cam_modes.c): sideways mouse movement over the game turns the camera; taken once a frame. */
 static SDL_AtomicInt sMouseTurn, sMouseTilt, sExploreSeen;
-float PortInput_MouseTurnTake(void) {
-    return (float)SDL_SetAtomicInt(&sMouseTurn, 0);
+/* (whole numbers: game code is built without the x87, so a float returned from here reached it as garbage) */
+int PortInput_MouseTurnTake(void) {
+    return SDL_SetAtomicInt(&sMouseTurn, 0);
 }
-float PortInput_MouseTiltTake(void) {
-    return (float)SDL_SetAtomicInt(&sMouseTilt, 0);
+int PortInput_MouseTiltTake(void) {
+    return SDL_SetAtomicInt(&sMouseTilt, 0);
 }
 /* The explore camera ran this frame (game thread); ui.cpp then holds the mouse in the window (relative mode) so it
    turns the camera all the way round, and lets it go within a fifth of a second once it stops (setting off, menus,

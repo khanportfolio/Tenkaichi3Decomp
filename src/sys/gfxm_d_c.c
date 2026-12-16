@@ -521,10 +521,10 @@ void ObjDraw_DrawParts(ObjDrawObj *obj, ObjDrawView *view, s32 mode, u64 tex0, u
     headPart = NULL;
 #ifdef PORT
     {
-        extern float PortNative_SunAt(float x, float y, float z);
+        extern s32 PortNative_SunAt1000(f32 x, f32 y, f32 z); /* (thousandths: no float crosses from the port) */
         ObjDrawNode *root = BtlObj_GetNode(obj, 0);
         if (root != NULL) {
-            sun = PortNative_SunAt(root->mtxA.m[3][0], root->mtxA.m[3][1], root->mtxA.m[3][2]);
+            sun = (f32)PortNative_SunAt1000(root->mtxA.m[3][0], root->mtxA.m[3][1], root->mtxA.m[3][2]) * 0.001f;
         }
     }
 #endif
