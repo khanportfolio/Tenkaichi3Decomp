@@ -246,14 +246,28 @@ int Port_EscTake(void) {
 }
 
 /* Explore mode (btl_char_cam_modes.c): sideways mouse movement over the game turns the camera; taken once a frame. */
-static SDL_AtomicInt sMouseTurn;
+static SDL_AtomicInt sMouseTurn, sMouseTilt, sExploreSeen;
 float PortInput_MouseTurnTake(void) {
     return (float)SDL_SetAtomicInt(&sMouseTurn, 0);
+}
+float PortInput_MouseTiltTake(void) {
+    return (float)SDL_SetAtomicInt(&sMouseTilt, 0);
+}
+/* The explore camera ran this frame (game thread); ui.cpp then holds the mouse in the window (relative mode) so it
+   turns the camera all the way round, and lets it go within a fifth of a second once it stops (setting off, menus,
+   the fight over). */
+void PortInput_ExploreMark(void) {
+    SDL_SetAtomicInt(&sExploreSeen, (int)SDL_GetTicks());
+}
+int PortInput_ExploreLive(void) {
+    int t = SDL_GetAtomicInt(&sExploreSeen);
+    return t != 0 && (int)SDL_GetTicks() - t < 200;
 }
 
 int PortInput_GameEvent(const SDL_Event *ev) {
     if (ev->type == SDL_EVENT_MOUSE_MOTION) {
         SDL_AddAtomicInt(&sMouseTurn, (int)ev->motion.xrel);
+        SDL_AddAtomicInt(&sMouseTilt, (int)ev->motion.yrel);
     }
     if (ev->type == SDL_EVENT_DROP_FILE && ev->drop.data != NULL) {
         SDL_LockSpinlock(&sDropLock);

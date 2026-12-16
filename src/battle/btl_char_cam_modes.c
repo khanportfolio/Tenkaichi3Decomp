@@ -266,6 +266,11 @@ void ChrCam_CalcLockOn(ChrCamChr *chr, Vec4 *eye, Vec4 *rot, Vec4 *target) {
     eye->y += ChrCam_GetBob(chr);
 }
 
+#ifdef PORT
+f32 gExploreTilt; /* Explore mode: how far the camera is swung up (+) or down from the free camera's own height */
+#include <math.h>
+#endif
+
 /* Free (no lock-on) camera: behind the fighter at cam->yaw, at the preset distance. */
 void ChrCam_CalcFree(ChrCamChr *chr, Vec4 *eye, Vec4 *rot, Vec4 *target) {
     ChrCam *cam = &chr->cam;
@@ -311,6 +316,28 @@ void ChrCam_CalcFree(ChrCamChr *chr, Vec4 *eye, Vec4 *rot, Vec4 *target) {
     rot->z = 0.0f;
     rot->w = 0.0f;
     eye->y += ChrCam_GetBob(chr);
+#ifdef PORT
+    {   /* Explore mode: the camera swung up or down round the point looked at (the mouse's up / down), and never
+           below the fighter's feet plus a little (the game's y grows down) */
+        extern s32 BtlChar_ExploreOn(void *chr);
+        if (BtlChar_ExploreOn(chr) && gExploreTilt != 0.0f) {
+            f32 vx = eye->x - target->x, vy = eye->y - target->y, vz = eye->z - target->z;
+            f32 h = sqrtf(vx * vx + vz * vz), r = sqrtf(vx * vx + vy * vy + vz * vz);
+            f32 a = atan2f(-vy, h) + gExploreTilt, nh;
+            a = a < -0.6f ? -0.6f : a > 1.35f ? 1.35f : a;
+            nh = r * cosf(a);
+            if (h > 0.001f) {
+                eye->x = target->x + vx * nh / h;
+                eye->z = target->z + vz * nh / h;
+            }
+            eye->y = target->y - r * sinf(a);
+            rot->x = pitch + gExploreTilt;
+        }
+        if (BtlChar_ExploreOn(chr) && eye->y > pos.y - scale * 0.1f) {
+            eye->y = pos.y - scale * 0.1f;
+        }
+    }
+#endif
 }
 
 /* Pushes the eye back onto a vertical plane behind model node 0x30 so the camera never passes it. */
@@ -405,6 +432,8 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
            fighter; the left stick then walks towards where the camera looks. */
         extern s32 BtlChar_ExploreOn(void *chr);
         extern float PortInput_MouseTurnTake(void);
+        extern float PortInput_MouseTiltTake(void);
+        extern void PortInput_ExploreMark(void);
         if (BtlChar_ExploreOn(chr)) {
             extern void *BtlChar_GetPad(void *chr);
             f32 rx = ((Pad *)BtlChar_GetPad(chr))->right[0];
@@ -422,6 +451,19 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
                 cam->yaw = 0.0f;
             }
             cam->yaw = BtlUtil_WrapAngle(cam->yaw + turn);
+            {   /* up / down: the mouse, or the right stick held up / down */
+                extern f32 gExploreTilt;
+                f32 ry = ((Pad *)BtlChar_GetPad(chr))->right[1];
+                f32 tilt = PortInput_MouseTiltTake() * 0.003f;
+                if (ry > -1.5f && ry < 1.5f && __builtin_fabsf(ry) > 0.2f) {
+                    tilt += ry * 0.04f;
+                }
+                if (tilt > -0.5f && tilt < 0.5f) {
+                    gExploreTilt += tilt;
+                }
+                gExploreTilt = gExploreTilt < -0.45f ? -0.45f : gExploreTilt > 1.1f ? 1.1f : gExploreTilt;
+            }
+            PortInput_ExploreMark();
             return;
         }
     }

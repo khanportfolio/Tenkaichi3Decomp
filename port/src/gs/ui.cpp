@@ -4081,6 +4081,18 @@ static bool frame_build(void) {
     // hide_pointer, on unless 0). The SDL back end hides it for this cursor at the next frame.
     // (18 Nov 2026) It shows over the game too while the mouse is in use: moved or clicked in the last 3 seconds and
     // no key or controller button since.
+    {   // Explore mode (16 Dec 2026): while its camera runs and no window of this file is up, the mouse is held in the
+        // game's window (relative mode, no pointer) so it turns the camera all the way round; let go at once otherwise
+        extern int PortInput_ExploreLive(void);
+        static bool held = false;
+        SDL_Window *w = GsDraw_Window();
+        bool want = w != NULL && PortInput_ExploreLive() && !sOpen && !sQuit && !sChat && !gPortTboTyping &&
+                    (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
+        if (want != held && w != NULL) {
+            SDL_SetWindowRelativeMouseMode(w, want);
+            held = want;
+        }
+    }
     if (!sOpen && !sQuit && !sChat && Port_Setting("hide_pointer", 1) != 0 && (sMouseSeen == 0 || SDL_GetTicks() - sMouseSeen > 3000)) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_None);
     }
