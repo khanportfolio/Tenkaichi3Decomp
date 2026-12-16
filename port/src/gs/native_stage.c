@@ -142,6 +142,9 @@ static int open_map(int stage) {
     sDrawN = (int)head[4];
     sJob.ntex = head[5];
     sJob.lm = (int)(lm < head[5] ? lm : -1);
+    if (head[0] == 2) {
+        fprintf(stderr, "bt3: native map: Blender's baked light, ground light picture %d\n", sJob.lm);
+    }
     at = 8 + 6 * 4 + 16 * 4 + (head[0] == 2 ? 9 * 4 : 0);
     sJob.vOff = at;
     at += (long)sJob.nvert * 32;
