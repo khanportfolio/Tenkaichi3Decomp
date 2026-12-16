@@ -591,13 +591,13 @@ static void lag_fence(SDL_GPUFence *f) {
 static void nat_init(void) {
     SDL_GPUColorTargetDescription cds[2];
     SDL_GPUGraphicsPipelineCreateInfo ci;
-    SDL_GPUVertexBufferDescription vb;
-    SDL_GPUVertexAttribute at[4];
+    SDL_GPUVertexBufferDescription vb[2];
+    SDL_GPUVertexAttribute at[5];
     SDL_GPUSamplerCreateInfo si;
     int aniso = Port_Setting("aniso", 16);
 
     sNatVs = shader(SHADER_CODE(kNativeVert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     if (sNatVs == NULL || sNatFs == NULL) {
         fprintf(stderr, "bt3: native map: shaders: %s\n", SDL_GetError());
         return;
@@ -616,19 +616,23 @@ static void nat_init(void) {
     SDL_zero(vb);
     SDL_zero(at);
     SDL_zero(cds);
-    vb.slot = 0;
-    vb.pitch = 32;
-    vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    vb[0].slot = 0;
+    vb[0].pitch = 32;
+    vb[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    vb[1].slot = 1;    /* (map version 3: where in the light picture of every surface; the vertices again otherwise) */
+    vb[1].pitch = 8;
+    vb[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     at[0].location = 0; at[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; at[0].offset = 0;
     at[1].location = 1; at[1].format = SDL_GPU_VERTEXELEMENTFORMAT_SHORT4_NORM; at[1].offset = 12;
     at[2].location = 2; at[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; at[2].offset = 20;
     at[3].location = 3; at[3].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM; at[3].offset = 28;
+    at[4].location = 4; at[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; at[4].offset = 0; at[4].buffer_slot = 1;
     ci.vertex_shader = sNatVs;
     ci.fragment_shader = sNatFs;
-    ci.vertex_input_state.vertex_buffer_descriptions = &vb;
-    ci.vertex_input_state.num_vertex_buffers = 1;
+    ci.vertex_input_state.vertex_buffer_descriptions = vb;
+    ci.vertex_input_state.num_vertex_buffers = 2;
     ci.vertex_input_state.vertex_attributes = at;
-    ci.vertex_input_state.num_vertex_attributes = 4;
+    ci.vertex_input_state.num_vertex_attributes = 5;
     ci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     ci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -763,7 +767,7 @@ static void nat_service(void) {
     }
     SDL_zero(bi);
     bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-    bi.size = sNatJob.nvert * 32;
+    bi.size = sNatJob.nvert * (sNatJob.uv2 ? 40 : 32);
     sNatVb = SDL_CreateGPUBuffer(sDev, &bi);
     bi.usage = SDL_GPU_BUFFERUSAGE_INDEX;
     bi.size = sNatJob.nidx * 4;
@@ -782,7 +786,7 @@ static void nat_service(void) {
     for (k = 0; ok && k < 2 + sNatJob.ntex; k++) {
         uint32_t pieces = 1, lv;
         if (k < 2) {
-            uint32_t bytes = k == 0 ? sNatJob.nvert * 32 : sNatJob.nidx * 4;
+            uint32_t bytes = k == 0 ? sNatJob.nvert * (sNatJob.uv2 ? 40 : 32) : sNatJob.nidx * 4;
             pieces = (bytes + NAT_CHUNK - 1) / NAT_CHUNK;
             for (i = 0; i < pieces && ok; i++) {
                 NatItem it;
@@ -2279,7 +2283,13 @@ static void vk_frame_end(void) {
                     SDL_BindGPUGraphicsPipeline(pass, sNatPipe);
                     vb.buffer = sNatVb;
                     vb.offset = 0;
-                    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+                    {   /* slot 1: the light picture's uv behind the vertices (version 3), else the vertices again */
+                        SDL_GPUBufferBinding two_vb[2];
+                        two_vb[0] = vb;
+                        two_vb[1] = vb;
+                        two_vb[1].offset = sNatJob.uv2 ? sNatJob.nvert * 32 : 0;
+                        SDL_BindGPUVertexBuffers(pass, 0, two_vb, 2);
+                    }
                     ib.buffer = sNatIb;
                     ib.offset = 0;
                     SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -2294,12 +2304,14 @@ static void vk_frame_end(void) {
                     haveFu = 0;
                 }
                 if (sNatTex[nd->tex] != lastTex || lastSampler != -2) {
-                    SDL_GPUTextureSamplerBinding two[2];
+                    SDL_GPUTextureSamplerBinding two[3];
                     two[0].texture = sNatTex[nd->tex];
                     two[0].sampler = sNatSampler;
                     two[1].texture = sNatJob.lm >= 0 && (uint32_t)sNatJob.lm < sNatTexN && sNatTex[sNatJob.lm] != NULL ? sNatTex[sNatJob.lm] : sNatTex[nd->tex];
                     two[1].sampler = sNatSampler; /* (the ground light picture; the surface's own where there is none) */
-                    SDL_BindGPUFragmentSamplers(pass, 0, two, 2);
+                    two[2].texture = sNatJob.atlas >= 0 && (uint32_t)sNatJob.atlas < sNatTexN && sNatTex[sNatJob.atlas] != NULL ? sNatTex[sNatJob.atlas] : two[1].texture;
+                    two[2].sampler = sNatSampler;
+                    SDL_BindGPUFragmentSamplers(pass, 0, two, 3);
                     lastTex = sNatTex[nd->tex];
                     lastSampler = -2;
                 }

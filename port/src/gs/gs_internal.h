@@ -69,7 +69,7 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
 const float *GsVu1_Screen(void);
 /* Route B (native_stage.c -> gs_gpu.c): a native map file to put on the graphics card. Offsets are in the file. */
 typedef struct PortNatTex { uint32_t fmt, w, h, levels, bytes; long offset; } PortNatTex; /* fmt 1 BC1, 3 BC3, 8 RGBA8 */
-typedef struct PortNatJob { char path[512]; long vOff, iOff; uint32_t nvert, nidx, ntex; PortNatTex *tex; int lm; } PortNatJob; /* lm: the ground light picture, -1 none */
+typedef struct PortNatJob { char path[512]; long vOff, iOff; uint32_t nvert, nidx, ntex; PortNatTex *tex; int lm, uv2, atlas; } PortNatJob; /* lm: the ground light picture, -1 none */
 int GsGpuNat_Load(const PortNatJob *job); /* 1 taken, 2 busy (ask again), 0 the renderer cannot (not SDL_GPU); NULL: let go */
 int GsGpuNat_State(void);                 /* 0 none, 1 waiting to be put on the card, 2 ready, -1 failed */
 int GsGpu_DrawNat(int ctx, const float *screen, float scale, const float *light, const uint32_t *ranges, int n); /* gs_vu1.c: VU memory 0..3 (the screen matrix of vertex program 4) */

@@ -17,6 +17,8 @@
  *   f32 ground[4] (the ground light picture's rectangle: x0, z0 in metres, 1 / width, 1 / depth), u32 its texture
  *   (0xFFFFFFFF none). A vertex with shade alpha 128 is ground: its light comes from that picture; alpha 64 is the
  *   map's own sky (drawn as its picture is, unlit; bake.w 1: the stage's sky groups and scrolling clouds are left out),
+ *   version 3 only: u32 the light picture of every surface (its texture index; uv2 below), and the vertices are
+ *   followed by f32 uv2[2] per vertex (where in that picture; shade alpha 192 marks the ones that use it),
  *   then the vertices (32 bytes: f32 position[3] in metres, game axes (y down); s16 normal[4]; f32 uv[2];
  *   u8 shade[4]), the indices (u32), the draws (u32 first, count, texture, flags; f32 centre[3], radius), and the
  *   textures (u32 format (1 BC1, 3 BC3, 8 RGBA8), width, height, levels, bytes; then their bytes, levels in order).
@@ -97,7 +99,7 @@ static int open_map(int stage) {
     char path[512], magic[8], *dot, *slash;
     uint32_t head[6], i;
     float light[24];
-    uint32_t lm = 0xFFFFFFFFu;
+    uint32_t lm = 0xFFFFFFFFu, atlas = 0xFFFFFFFFu;
     long at;
     FILE *fp;
 
@@ -122,8 +124,9 @@ static int open_map(int stage) {
         return 0;
     }
     /* head: version, scale (as bits), vertices, indices, draws, textures */
-    if (fread(magic, 1, 8, fp) != 8 || memcmp(magic, "BT3MAP3D", 8) != 0 || fread(head, 4, 6, fp) != 6 || head[0] < 1 || head[0] > 2 ||
-        fread(light, 4, 16, fp) != 16 || (head[0] == 2 && (fread(light + 16, 4, 8, fp) != 8 || fread(&lm, 4, 1, fp) != 1))) {
+    if (fread(magic, 1, 8, fp) != 8 || memcmp(magic, "BT3MAP3D", 8) != 0 || fread(head, 4, 6, fp) != 6 || head[0] < 1 || head[0] > 3 ||
+        fread(light, 4, 16, fp) != 16 || (head[0] >= 2 && (fread(light + 16, 4, 8, fp) != 8 || fread(&lm, 4, 1, fp) != 1)) ||
+        (head[0] == 3 && fread(&atlas, 4, 1, fp) != 1)) {
         fprintf(stderr, "bt3: native map: %s is not a map this version reads\n", path);
         fclose(fp);
         return 0;
@@ -143,12 +146,15 @@ static int open_map(int stage) {
     sDrawN = (int)head[4];
     sJob.ntex = head[5];
     sJob.lm = (int)(lm < head[5] ? lm : -1);
-    if (head[0] == 2) {
-        fprintf(stderr, "bt3: native map: Blender's baked light, ground light picture %d\n", sJob.lm);
+    sJob.atlas = (int)(atlas < head[5] ? atlas : -1);
+    sJob.uv2 = head[0] == 3;
+    if (head[0] >= 2) {
+        fprintf(stderr, "bt3: native map: Blender's baked light, ground light picture %d, light picture of every surface %d\n", sJob.lm,
+                sJob.atlas);
     }
-    at = 8 + 6 * 4 + 16 * 4 + (head[0] == 2 ? 9 * 4 : 0);
+    at = 8 + 6 * 4 + 16 * 4 + (head[0] >= 2 ? 9 * 4 : 0) + (head[0] == 3 ? 4 : 0);
     sJob.vOff = at;
-    at += (long)sJob.nvert * 32;
+    at += (long)sJob.nvert * (sJob.uv2 ? 40 : 32);
     sJob.iOff = at;
     at += (long)sJob.nidx * 4;
     sDraws = malloc(sizeof(NatDrawRec) * (size_t)(sDrawN ? sDrawN : 1));

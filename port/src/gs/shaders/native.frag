@@ -7,11 +7,13 @@ layout(location = 0) in vec3 vNrm;
 layout(location = 1) in vec2 vUv;
 layout(location = 2) in vec4 vCol;
 layout(location = 3) in vec3 vPos;
+layout(location = 4) in vec2 vUv2;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 layout(depth_less) out float gl_FragDepth;
 layout(set = 2, binding = 0) uniform sampler2D tex;
 layout(set = 2, binding = 1) uniform sampler2D groundLight; // the ground light picture baked in Blender (top-down)
+layout(set = 2, binding = 2) uniform sampler2D surfLight;   // map version 3: every surface's own light, per pixel (vUv2)
 layout(set = 3, binding = 0) uniform F {
     vec4 sunDir;   // xyz: towards the sun (y DOWN as the game's: a sun above has y < 0); w: exposure
     vec4 sunCol;   // rgb, w: strength
@@ -55,7 +57,13 @@ void main() {
     } else if (f.bake.x > 0.5) {
         // Blender's own light (Cycles: sun, sky, shadows, bounce), baked per corner, or for the ground per pixel
         vec3 L;
-        if (vCol.a > 0.4 && vCol.a < 0.6) {
+        if (vCol.a > 0.7 && vCol.a < 0.8) {
+            // Blender's light for this very spot (shade alpha 192): window and balcony shadows, corners, bounce.
+            // The finest levels only: further down, the islands of the picture would run into each other.
+            float lod = min(textureQueryLod(surfLight, vUv2).y, 2.0);
+            vec3 s = textureLod(surfLight, vUv2, lod).rgb;
+            L = s * s * f.bake.y;
+        } else if (vCol.a > 0.4 && vCol.a < 0.6) {
             vec2 g = (vec2(vPos.x, vPos.z) - f.ground.xy) * f.ground.zw;
             vec3 s = texture(groundLight, g).rgb;
             L = s * s * f.bake.y;
