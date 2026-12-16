@@ -14,12 +14,13 @@ layout(depth_less) out float gl_FragDepth;
 layout(set = 2, binding = 0) uniform sampler2D tex;
 layout(set = 2, binding = 1) uniform sampler2D groundLight; // the ground light picture baked in Blender (top-down)
 layout(set = 2, binding = 2) uniform sampler2D surfLight;   // map version 3: every surface's own light, per pixel (vUv2)
+layout(set = 2, binding = 3) uniform sampler2D relief;      // the surface's normal map (Blender's Normal Map node), when bake.w >= 2
 layout(set = 3, binding = 0) uniform F {
     vec4 sunDir;   // xyz: towards the sun (y DOWN as the game's: a sun above has y < 0); w: exposure
     vec4 sunCol;   // rgb, w: strength
     vec4 skyCol;   // rgb: light from above, w: strength
     vec4 gndCol;   // rgb: light from below (bounced), w: depth steps (as gs.frag's extra.x; 0 = none)
-    vec4 bake;     // x 1: the light is baked (shade = sqrt(light / y)); z 1: Blender's AgX colour curve
+    vec4 bake;     // x 1: the light is baked (shade = sqrt(light / y)); z 1: Blender's AgX colour curve; w: 1 own sky + 2 relief
     vec4 ground;   // the ground picture's rectangle: x0, z0 (metres), 1 / width, 1 / depth
 } f;
 
@@ -39,6 +40,10 @@ vec3 agx(vec3 c) {
     return pow(max(c, vec3(0.0)), vec3(2.2));   // back to linear: the sRGB step is done once below
 }
 void main() {
+    // (derivatives first, where every pixel of the 2 x 2 group still runs: the relief below needs them)
+    vec3 dp1 = dFdx(vPos), dp2 = dFdy(vPos);
+    vec2 du1 = dFdx(vUv), du2 = dFdy(vUv);
+    vec3 rel = texture(relief, vUv).xyz;
     vec4 t = texture(tex, vUv);
     if (t.a < 0.5) discard;
     // The model's own normal as it is (chars45f): gl_FrontFacing is turned round by the game's upside-down screen
@@ -69,6 +74,20 @@ void main() {
             L = s * s * f.bake.y;
         } else {
             L = vCol.rgb * vCol.rgb * f.bake.y;
+        }
+        // The relief (16 Dec 2026): the baked light is per surface; the normal map tilts it per pixel, brighter where
+        // a bump faces the sun, darker where it turns away (a frame from the screen-space derivatives, no tangents)
+        if (f.bake.w > 1.5 && !leaf) {
+            vec3 nm = rel * 2.0 - 1.0;
+            if (abs(nm.x) + abs(nm.y) > 0.02) {
+                vec3 p2 = cross(dp2, n), p1 = cross(n, dp1);
+                vec3 T = p2 * du1.x + p1 * du2.x, B = p2 * du1.y + p1 * du2.y;
+                float k = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+                vec3 nb = normalize(T * k * nm.x + B * k * nm.y + n * max(nm.z, 0.2));
+                vec3 sd = normalize(f.sunDir.xyz);
+                float dg = max(dot(n, sd), 0.0), db = max(dot(nb, sd), 0.0);
+                L *= clamp((0.4 + db) / (0.4 + dg), 0.6, 1.5);
+            }
         }
         vec3 albedo = pow(t.rgb, vec3(2.2));    // the picture's colour, linear (as Blender uses it)
         rgb = albedo * L * f.sunDir.w;

@@ -313,7 +313,7 @@ int PortNative_Active(void) {
             sJobPending = 0; /* (not the SDL_GPU renderer: the stage as it was) */
         }
     }
-    return sHave && GsGpuNat_State() == 2 ? (sLight[19] > 0.5f ? 2 : 1) : 0; /* 2: with a sky of its own (bake.w) */
+    return sHave && GsGpuNat_State() == 2 ? (((int)(sLight[19] + 0.5f) & 1) ? 2 : 1) : 0; /* 2: with a sky of its own (bake.w bit 1; bit 2: relief) */
 }
 
 /* BT3_NATIVE_LOG: where the fighters are, and how tall (game units), every two seconds of drawing. */
@@ -396,7 +396,7 @@ void PortNative_Draw(int id, const float *screen) {
         for (i = 0; i < sDrawN; i++) {
             sRanges[i * 3] = sDraws[i].first;
             sRanges[i * 3 + 1] = sDraws[i].count;
-            sRanges[i * 3 + 2] = sDraws[i].tex;
+            sRanges[i * 3 + 2] = (sDraws[i].tex & 0xFFFFu) | ((sDraws[i].flags >> 8) & 0xFFFFu) << 16; /* (+ relief picture + 1) */
         }
         Gs_RegWrite(0, 0x0C); /* (PRIM for the draw state: triangles, no GS texture; the map has its own) */
         for (i = 0; i < sDrawN; i += 1024) {

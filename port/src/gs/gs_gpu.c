@@ -597,7 +597,7 @@ static void nat_init(void) {
     int aniso = Port_Setting("aniso", 16);
 
     sNatVs = shader(SHADER_CODE(kNativeVert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
     if (sNatVs == NULL || sNatFs == NULL) {
         fprintf(stderr, "bt3: native map: shaders: %s\n", SDL_GetError());
         return;
@@ -2277,7 +2277,8 @@ static void vk_frame_end(void) {
         }
         if (d->nat) { /* route B: a draw of the native map, from its buffers on the card */
             const GsNatDraw *nd = &gsNat[d->nat - 1];
-            if (sNatState == 2 && nd->tex < sNatTexN && sNatTex[nd->tex] != NULL && nd->count > 0) {
+            uint32_t ti = nd->tex & 0xFFFFu, ni = nd->tex >> 16; /* (the picture; its relief picture + 1, 0 none) */
+            if (sNatState == 2 && ti < sNatTexN && sNatTex[ti] != NULL && nd->count > 0) {
                 if (lastPipe != -2) {
                     SDL_GPUBufferBinding ib;
                     SDL_BindGPUGraphicsPipeline(pass, sNatPipe);
@@ -2303,16 +2304,18 @@ static void vk_frame_end(void) {
                     lastUni = -1000 - (int)nd->uni;
                     haveFu = 0;
                 }
-                if (sNatTex[nd->tex] != lastTex || lastSampler != -2) {
-                    SDL_GPUTextureSamplerBinding two[3];
-                    two[0].texture = sNatTex[nd->tex];
+                if (sNatTex[ti] != lastTex || lastSampler != -2) {
+                    SDL_GPUTextureSamplerBinding two[4];
+                    two[0].texture = sNatTex[ti];
                     two[0].sampler = sNatSampler;
-                    two[1].texture = sNatJob.lm >= 0 && (uint32_t)sNatJob.lm < sNatTexN && sNatTex[sNatJob.lm] != NULL ? sNatTex[sNatJob.lm] : sNatTex[nd->tex];
+                    two[1].texture = sNatJob.lm >= 0 && (uint32_t)sNatJob.lm < sNatTexN && sNatTex[sNatJob.lm] != NULL ? sNatTex[sNatJob.lm] : sNatTex[ti];
                     two[1].sampler = sNatSampler; /* (the ground light picture; the surface's own where there is none) */
                     two[2].texture = sNatJob.atlas >= 0 && (uint32_t)sNatJob.atlas < sNatTexN && sNatTex[sNatJob.atlas] != NULL ? sNatTex[sNatJob.atlas] : two[1].texture;
                     two[2].sampler = sNatSampler;
-                    SDL_BindGPUFragmentSamplers(pass, 0, two, 3);
-                    lastTex = sNatTex[nd->tex];
+                    two[3].texture = ni > 0 && ni - 1 < sNatTexN && sNatTex[ni - 1] != NULL ? sNatTex[ni - 1] : two[0].texture;
+                    two[3].sampler = sNatSampler; /* (read only when the map says it has relief pictures: bake.w) */
+                    SDL_BindGPUFragmentSamplers(pass, 0, two, 4);
+                    lastTex = sNatTex[ti];
                     lastSampler = -2;
                 }
                 if (!haveScissor || memcmp(d->scissor, lastScissor, sizeof(d->scissor)) != 0) {
