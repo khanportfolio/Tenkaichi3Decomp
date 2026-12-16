@@ -268,7 +268,10 @@ void ChrCam_CalcLockOn(ChrCamChr *chr, Vec4 *eye, Vec4 *rot, Vec4 *target) {
 
 #ifdef PORT
 f32 gExploreTilt; /* Explore mode: how far the camera is swung up (+) or down from the free camera's own height */
-#include <math.h>
+extern f32 sqrtf(f32 x);   /* (port_libm.h turns these into the port's own; no <math.h> in game code) */
+extern f32 atan2f(f32 y, f32 x);
+extern f32 sinf(f32 x);
+extern f32 cosf(f32 x);
 #endif
 
 /* Free (no lock-on) camera: behind the fighter at cam->yaw, at the preset distance. */

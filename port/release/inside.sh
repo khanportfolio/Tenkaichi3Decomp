@@ -7,9 +7,9 @@
 set -e
 export BT3_SKELETON=1
 run() { # the build of one variant; a compile failure must stop the release (undefined.py only reports it)
-    python3 port/tools/undefined.py > port/build/compile_$BT3_CC.txt 2>&1 || { tail -5 port/build/compile_$BT3_CC.txt; exit 1; }
-    if grep -q "^FAILED" port/build/compile_$BT3_CC.txt; then grep "^FAILED" port/build/compile_$BT3_CC.txt | head -20; exit 1; fi
-    python3 port/tools/link.py > port/build/link_$BT3_CC.txt 2>&1 || { cat port/build/link_$BT3_CC.txt; exit 1; }
+    python3 port/tools/undefined.py > port/build/compile_$BT3_CC.txt 2>&1 || { tail -5 port/build/compile_$BT3_CC.txt | sed 's/^/::error::/'; exit 1; }
+    if grep -q "^FAILED" port/build/compile_$BT3_CC.txt; then grep "^FAILED" port/build/compile_$BT3_CC.txt | head -20 | tr -d '\r' | sed 's/^/::error::/'; exit 1; fi
+    python3 port/tools/link.py > port/build/link_$BT3_CC.txt 2>&1 || { cat port/build/link_$BT3_CC.txt; grep -iE "error|undefined" port/build/link_$BT3_CC.txt | head -15 | sed 's/^/::error::/'; exit 1; }
     cat port/build/link_$BT3_CC.txt
 }
 mkdir -p port/build
