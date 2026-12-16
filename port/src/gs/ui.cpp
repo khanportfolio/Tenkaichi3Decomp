@@ -51,6 +51,7 @@ int Port_IsWide(void);                         // plat_stub.c: the picture is wi
 int Port_AspectMilli(void);
 extern "C" int gPortLobbyPageShown;                // src/menu/port_tbo.c: set while the lobby page is drawn (18 Nov 2026)
 extern "C" int gPortTboTyping;                     // gs_input.c: a keypad of Tenkaichi Budokai Online takes text
+extern "C" int PortInput_ExploreLive(void);        // gs_input.c: the Explore camera ran in the last fifth of a second
 extern "C" int PortInput_TboEvent(const SDL_Event *ev);
 extern "C" void PortInput_TboClipboard(void);      // ... and its "Copy Code": onto the clipboard, from this thread
 int Port_GameMode(void);                       // a11y_game.c: the game's progress mode (4 the main menu, 80 the port's screens)
@@ -4083,7 +4084,6 @@ static bool frame_build(void) {
     // no key or controller button since.
     {   // Explore mode (16 Dec 2026): while its camera runs and no window of this file is up, the mouse is held in the
         // game's window (relative mode, no pointer) so it turns the camera all the way round; let go at once otherwise
-        extern int PortInput_ExploreLive(void);
         static bool held = false;
         SDL_Window *w = GsDraw_Window();
         bool want = w != NULL && PortInput_ExploreLive() && !sOpen && !sQuit && !sChat && !gPortTboTyping &&
