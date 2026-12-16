@@ -2792,7 +2792,7 @@ int GsGpu_DrawNat(int ctx, const float *screen, float scale, const float *light,
     u->target[0] = lowres_now(d.target) ? (float)SCALE : 1.0f;
     u->target[1] = (float)gsTgW * 0.5f, u->target[2] = (float)gsTgH * 0.5f;
     u->scale[0] = scale;
-    memcpy(u->light, light, 64);
+    memcpy(u->light, light, 96);
     u->light[15] = u->misc[2] > 0.0f ? u->misc[2] : 0.0f; /* (gndCol.w: the depth steps of gs.frag's whole-number rule) */
     d.vu = 0;
     d.first = gsVertCount;

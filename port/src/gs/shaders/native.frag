@@ -11,12 +11,31 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 layout(depth_less) out float gl_FragDepth;
 layout(set = 2, binding = 0) uniform sampler2D tex;
+layout(set = 2, binding = 1) uniform sampler2D groundLight; // the ground light picture baked in Blender (top-down)
 layout(set = 3, binding = 0) uniform F {
     vec4 sunDir;   // xyz: towards the sun (y DOWN as the game's: a sun above has y < 0); w: exposure
     vec4 sunCol;   // rgb, w: strength
     vec4 skyCol;   // rgb: light from above, w: strength
     vec4 gndCol;   // rgb: light from below (bounced), w: depth steps (as gs.frag's extra.x; 0 = none)
+    vec4 bake;     // x 1: the light is baked (shade = sqrt(light / y)); z 1: Blender's AgX colour curve
+    vec4 ground;   // the ground picture's rectangle: x0, z0 (metres), 1 / width, 1 / depth
 } f;
+
+// Blender's AgX view (the map's own colour look), a close fit (Benjamin Wrensch's polynomial of the AgX base curve)
+vec3 agx(vec3 c) {
+    const mat3 inM = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+                          0.0784335999999992, 0.878468636469772, 0.0784336,
+                          0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const mat3 outM = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+                           -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+                           -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    c = inM * max(c, vec3(1e-10));
+    c = clamp((log2(c) + 12.47393) / 16.5, 0.0, 1.0);
+    vec3 x2 = c * c, x4 = x2 * x2;
+    c = 15.5 * x4 * x2 - 40.14 * x4 * c + 31.96 * x4 - 6.868 * x2 * c + 0.4298 * x2 + 0.1191 * c - 0.00232;
+    c = outM * c;
+    return pow(max(c, vec3(0.0)), vec3(2.2));   // back to linear: the sRGB step is done once below
+}
 void main() {
     vec4 t = texture(tex, vUv);
     if (t.a < 0.5) discard;
@@ -30,7 +49,24 @@ void main() {
     float d = dot(n, normalize(f.sunDir.xyz));
     float sun = leaf ? abs(d) * 0.85 : max(d, 0.0);
     vec3 light = amb + f.sunCol.rgb * f.sunCol.w * sun;
-    vec3 rgb = t.rgb * vCol.rgb * light * f.sunDir.w;
+    vec3 rgb;
+    if (f.bake.x > 0.5) {
+        // Blender's own light (Cycles: sun, sky, shadows, bounce), baked per corner, or for the ground per pixel
+        vec3 L;
+        if (vCol.a > 0.4 && vCol.a < 0.6) {
+            vec2 g = (vec2(vPos.x, vPos.z) - f.ground.xy) * f.ground.zw;
+            vec3 s = texture(groundLight, g).rgb;
+            L = s * s * f.bake.y;
+        } else {
+            L = vCol.rgb * vCol.rgb * f.bake.y;
+        }
+        vec3 albedo = pow(t.rgb, vec3(2.2));    // the picture's colour, linear (as Blender uses it)
+        rgb = albedo * L * f.sunDir.w;
+        rgb = f.bake.z > 0.5 ? agx(rgb) : rgb;
+        rgb = pow(clamp(rgb, 0.0, 1.0), vec3(1.0 / 2.2));
+    } else {
+        rgb = t.rgb * vCol.rgb * light * f.sunDir.w;
+    }
     // the whole-number depth of gs.frag, so the fighters' "greater or equal" test meets the map as it met the stage
     if (f.gndCol.w > 0.0 && f.gndCol.w < 2.0e7) {
         float zn = floor(gl_FragCoord.z * f.gndCol.w), zq = zn / f.gndCol.w;

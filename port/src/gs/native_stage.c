@@ -13,6 +13,9 @@
  * The file (little-endian; written by Super-Characters/tools/maps/native_cook.py):
  *   "BT3MAP3D", u32 version 1, f32 units per metre, u32 vertices, indices, draws, textures,
  *   f32 light[16] (sun direction + exposure, sun colour + strength, sky colour + strength, ground colour),
+ *   version 2 only: f32 bake[4] (x 1 = the light is baked: shade = sqrt(light / y); z: the AgX colour curve on),
+ *   f32 ground[4] (the ground light picture's rectangle: x0, z0 in metres, 1 / width, 1 / depth), u32 its texture
+ *   (0xFFFFFFFF none). A vertex with shade alpha 128 is ground: its light comes from that picture,
  *   then the vertices (32 bytes: f32 position[3] in metres, game axes (y down); s16 normal[4]; f32 uv[2];
  *   u8 shade[4]), the indices (u32), the draws (u32 first, count, texture, flags; f32 centre[3], radius), and the
  *   textures (u32 format (1 BC1, 3 BC3, 8 RGBA8), width, height, levels, bytes; then their bytes, levels in order).
@@ -42,7 +45,7 @@ static int sFollow;
 
 static int sStage = -1;  /* the stage whose map is loaded (or was looked for) */
 static int sHave;        /* a map for it exists and was handed to the renderer */
-static float sScale = 100.0f, sLight[16];
+static float sScale = 100.0f, sLight[24];
 static NatDrawRec *sDraws;
 static uint32_t *sRanges;
 static int sDrawN;
@@ -92,7 +95,8 @@ static int open_map(int stage) {
     const char *unk = PortStages_File(stage);
     char path[512], magic[8], *dot, *slash;
     uint32_t head[6], i;
-    float light[16];
+    float light[24];
+    uint32_t lm = 0xFFFFFFFFu;
     long at;
     FILE *fp;
 
@@ -117,8 +121,8 @@ static int open_map(int stage) {
         return 0;
     }
     /* head: version, scale (as bits), vertices, indices, draws, textures */
-    if (fread(magic, 1, 8, fp) != 8 || memcmp(magic, "BT3MAP3D", 8) != 0 || fread(head, 4, 6, fp) != 6 || head[0] != 1 ||
-        fread(light, 4, 16, fp) != 16) {
+    if (fread(magic, 1, 8, fp) != 8 || memcmp(magic, "BT3MAP3D", 8) != 0 || fread(head, 4, 6, fp) != 6 || head[0] < 1 || head[0] > 2 ||
+        fread(light, 4, 16, fp) != 16 || (head[0] == 2 && (fread(light + 16, 4, 8, fp) != 8 || fread(&lm, 4, 1, fp) != 1))) {
         fprintf(stderr, "bt3: native map: %s is not a map this version reads\n", path);
         fclose(fp);
         return 0;
@@ -127,6 +131,9 @@ static int open_map(int stage) {
     if (getenv("BT3_NATIVE_SCALE") != NULL) {
         sScale = (float)atof(getenv("BT3_NATIVE_SCALE"));
     }
+    if (head[0] < 2) {
+        memset(light + 16, 0, 8 * sizeof(float));
+    }
     memcpy(sLight, light, sizeof(sLight));
     memset(&sJob, 0, sizeof(sJob));
     snprintf(sJob.path, sizeof(sJob.path), "%s", path);
@@ -134,7 +141,8 @@ static int open_map(int stage) {
     sJob.nidx = head[3];
     sDrawN = (int)head[4];
     sJob.ntex = head[5];
-    at = 8 + 6 * 4 + 16 * 4;
+    sJob.lm = (int)(lm < head[5] ? lm : -1);
+    at = 8 + 6 * 4 + 16 * 4 + (head[0] == 2 ? 9 * 4 : 0);
     sJob.vOff = at;
     at += (long)sJob.nvert * 32;
     sJob.iOff = at;

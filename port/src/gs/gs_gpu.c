@@ -597,7 +597,7 @@ static void nat_init(void) {
     int aniso = Port_Setting("aniso", 16);
 
     sNatVs = shader(SHADER_CODE(kNativeVert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     if (sNatVs == NULL || sNatFs == NULL) {
         fprintf(stderr, "bt3: native map: shaders: %s\n", SDL_GetError());
         return;
@@ -2289,15 +2289,17 @@ static void vk_frame_end(void) {
                 if (lastUni != -1000 - (int)nd->uni) {
                     const GsNatUni *nu = &gsNatUni[nd->uni];
                     SDL_PushGPUVertexUniformData(cmd, 0, nu, 4 * (16 + 4 + 4 + 4));
-                    SDL_PushGPUFragmentUniformData(cmd, 0, nu->light, 64);
+                    SDL_PushGPUFragmentUniformData(cmd, 0, nu->light, 96);
                     lastUni = -1000 - (int)nd->uni;
                     haveFu = 0;
                 }
                 if (sNatTex[nd->tex] != lastTex || lastSampler != -2) {
-                    SDL_GPUTextureSamplerBinding one;
-                    one.texture = sNatTex[nd->tex];
-                    one.sampler = sNatSampler;
-                    SDL_BindGPUFragmentSamplers(pass, 0, &one, 1);
+                    SDL_GPUTextureSamplerBinding two[2];
+                    two[0].texture = sNatTex[nd->tex];
+                    two[0].sampler = sNatSampler;
+                    two[1].texture = sNatJob.lm >= 0 && (uint32_t)sNatJob.lm < sNatTexN && sNatTex[sNatJob.lm] != NULL ? sNatTex[sNatJob.lm] : sNatTex[nd->tex];
+                    two[1].sampler = sNatSampler; /* (the ground light picture; the surface's own where there is none) */
+                    SDL_BindGPUFragmentSamplers(pass, 0, two, 2);
                     lastTex = sNatTex[nd->tex];
                     lastSampler = -2;
                 }

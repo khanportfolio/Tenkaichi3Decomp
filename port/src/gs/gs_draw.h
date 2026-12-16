@@ -112,7 +112,7 @@ typedef struct GsDraw {
    one texture; its camera and light are a GsNatUni. Cleared with the draw list. */
 typedef struct GsNatUni {
     float screen[16], misc[4], target[4], scale[4]; /* native.vert's uniform block */
-    float light[16];                                /* native.frag's: sun direction, sun, sky, ground */
+    float light[24];                                /* native.frag's: sun direction, sun, sky, ground; bake; ground picture */
 } GsNatUni;
 typedef struct GsNatDraw { uint32_t uni, first, count, tex; } GsNatDraw;
 #define MAX_NAT_DRAWS 16384
