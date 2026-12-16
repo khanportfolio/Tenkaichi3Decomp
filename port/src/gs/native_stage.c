@@ -78,6 +78,108 @@ int PortNative_Wanted(void) {
     return sWanted;
 }
 
+/* The sun on the ground (route B, 16 Dec 2026): a small copy of the ground light picture kept in memory, so a fighter
+   standing in a house's shadow is drawn darker (src/sys/gfxm_d_c.c, ObjDraw_DrawParts). */
+#define SUN_N 256
+extern int Port_Setting(const char *name, int def); /* plat_settings.c */
+static float *sSun;      /* SUN_N x SUN_N light, top row first, as the picture */
+static float sSunRef;    /* the light of open ground in the sun (the 90th percentile): 1.0 there */
+
+static void bc1_colour(uint16_t c, float *rgb) {
+    rgb[0] = (float)((c >> 11) & 31) / 31.0f, rgb[1] = (float)((c >> 5) & 63) / 63.0f, rgb[2] = (float)(c & 31) / 31.0f;
+}
+
+static int cmp_float(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void load_sun(FILE *fp, const PortNatTex *t, float bakeK) {
+    uint32_t w = t->w, h = t->h, lv;
+    long off = t->offset;
+    uint8_t *blocks;
+    float *sorted;
+    uint32_t bx, by, i;
+
+    free(sSun);
+    sSun = NULL;
+    if (t->fmt != 1 || Port_Setting("fighter_sun", 1) == 0) {
+        return;
+    }
+    for (lv = 0; lv < t->levels && (w > SUN_N || h > SUN_N); lv++) {
+        off += (long)((w + 3) / 4) * ((h + 3) / 4) * 8;
+        w = w > 4 ? w / 2 : 4, h = h > 4 ? h / 2 : 4;
+    }
+    if (w != SUN_N || h != SUN_N) {
+        return;
+    }
+    blocks = malloc((SUN_N / 4) * (SUN_N / 4) * 8);
+    sSun = malloc(sizeof(float) * SUN_N * SUN_N);
+    sorted = malloc(sizeof(float) * SUN_N * SUN_N);
+    if (blocks == NULL || sSun == NULL || sorted == NULL || fseek(fp, off, SEEK_SET) != 0 ||
+        fread(blocks, 8, (SUN_N / 4) * (SUN_N / 4), fp) != (SUN_N / 4) * (SUN_N / 4)) {
+        free(blocks), free(sSun), free(sorted);
+        sSun = NULL;
+        return;
+    }
+    for (by = 0; by < SUN_N / 4; by++) {
+        for (bx = 0; bx < SUN_N / 4; bx++) {
+            const uint8_t *b = blocks + (by * (SUN_N / 4) + bx) * 8;
+            uint16_t c0 = (uint16_t)(b[0] | b[1] << 8), c1 = (uint16_t)(b[2] | b[3] << 8);
+            uint32_t bits = (uint32_t)b[4] | (uint32_t)b[5] << 8 | (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
+            float pal[4][3];
+            int k, px;
+            bc1_colour(c0, pal[0]);
+            bc1_colour(c1, pal[1]);
+            for (k = 0; k < 3; k++) {
+                pal[2][k] = c0 > c1 ? (2 * pal[0][k] + pal[1][k]) / 3 : (pal[0][k] + pal[1][k]) / 2;
+                pal[3][k] = c0 > c1 ? (pal[0][k] + 2 * pal[1][k]) / 3 : 0.0f;
+            }
+            for (px = 0; px < 16; px++) {
+                const float *c = pal[(bits >> (2 * px)) & 3];
+                float e = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+                sSun[(by * 4 + px / 4) * SUN_N + bx * 4 + px % 4] = e * e * bakeK; /* (stored as sqrt(light / K)) */
+            }
+        }
+    }
+    memcpy(sorted, sSun, sizeof(float) * SUN_N * SUN_N);
+    qsort(sorted, SUN_N * SUN_N, sizeof(float), cmp_float);
+    sSunRef = sorted[SUN_N * SUN_N * 9 / 10];
+    free(sorted);
+    free(blocks);
+    if (sSunRef <= 0.0f) {
+        free(sSun);
+        sSun = NULL;
+        return;
+    }
+    fprintf(stderr, "bt3: native map: the fighters take the sun from the ground light (open ground %.2f)\n", (double)sSunRef);
+}
+
+/* How much of the sun a fighter at x, y, z (game units; y down) gets: 1 in the open, down to 0.45 in deep shade, back
+   towards 1 as it flies up (the ground's shadow is no longer on it 6 m up).
+   1 when this map has no baked ground light, or none is drawn. */
+float PortNative_SunAt(float x, float y, float z) {
+    float u, v, fx, fy, a, b, c, d, l, up;
+    int ix, iy;
+
+    if (sSun == NULL || !sHave || sScale <= 0.0f) {
+        return 1.0f;
+    }
+    u = (x / sScale - sLight[20]) * sLight[22] * SUN_N - 0.5f;
+    v = (z / sScale - sLight[21]) * sLight[23] * SUN_N - 0.5f;
+    if (!(u >= 0.0f && v >= 0.0f && u < SUN_N - 1 && v < SUN_N - 1)) {
+        return 1.0f;
+    }
+    ix = (int)u, iy = (int)v, fx = u - ix, fy = v - iy;
+    a = sSun[iy * SUN_N + ix], b = sSun[iy * SUN_N + ix + 1];
+    c = sSun[(iy + 1) * SUN_N + ix], d = sSun[(iy + 1) * SUN_N + ix + 1];
+    l = ((a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy) / sSunRef;
+    l = l > 1.0f ? 1.0f : l < 0.45f ? 0.45f : l;
+    up = -y / sScale / 6.0f;
+    up = up < 0.0f ? 0.0f : up > 1.0f ? 1.0f : up;
+    return l + (1.0f - l) * up;
+}
+
 static void unload(void) {
     if (sHave) {
         GsGpuNat_Load(NULL);
@@ -178,6 +280,9 @@ static int open_map(int stage) {
         sJob.tex[i].offset = at + 20;
         at += 20 + (long)t[4];
         fseek(fp, at, SEEK_SET);
+    }
+    if (sJob.lm >= 0) {
+        load_sun(fp, &sJob.tex[sJob.lm], light[17] > 0.0f ? light[17] : 4.0f);
     }
     fclose(fp);
     fprintf(stderr, "bt3: native map: %s (%u triangles, %d draws, %u textures, %.0f units a metre, own normals)\n", path, sJob.nidx / 3, sDrawN,

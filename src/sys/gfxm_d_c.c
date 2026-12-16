@@ -513,9 +513,21 @@ void ObjDraw_DrawParts(ObjDrawObj *obj, ObjDrawView *view, s32 mode, u64 tex0, u
     ObjDrawPart *part;
     ObjDrawNode *node;
     f32 k;
+#ifdef PORT
+    f32 sun = 1.0f; /* the map's own baked sun at the feet (route B): a fighter in a house's shadow goes darker */
+#endif
 
     headNode = NULL;
     headPart = NULL;
+#ifdef PORT
+    {
+        extern float PortNative_SunAt(float x, float y, float z);
+        ObjDrawNode *root = BtlObj_GetNode(obj, 0);
+        if (root != NULL) {
+            sun = PortNative_SunAt(root->mtxA.m[3][0], root->mtxA.m[3][1], root->mtxA.m[3][2]);
+        }
+    }
+#endif
     if (mode == 1) {
         dir.x = gBtlCamView->world2view2.m[0][2];
         dir.y = gBtlCamView->world2view2.m[1][2];
@@ -549,6 +561,9 @@ void ObjDraw_DrawParts(ObjDrawObj *obj, ObjDrawView *view, s32 mode, u64 tex0, u
                         Vec4_Copy(&pkt->ofsB, &part->ofsB);
                         Mtx_MakeNormalLight(&pkt->light, &view->lightDir, &D_002EC2C0, &D_002EC2C0);
                         Vec4_Copy(&pkt->color, &view->color);
+#ifdef PORT
+                        pkt->color.x *= sun, pkt->color.y *= sun, pkt->color.z *= sun;
+#endif
                         Vec4_Copy(&pkt->k, &D_002C3440);
                         Vu0Screen_StoreMtx(&pkt->screen);
                         Vu0Clip_StoreMtx(&pkt->clip);
@@ -615,6 +630,9 @@ void ObjDraw_DrawParts(ObjDrawObj *obj, ObjDrawView *view, s32 mode, u64 tex0, u
         Vec4_Copy(&pkt->ofsB, &headPart->ofsB);
         Mtx_MakeNormalLight(&pkt->light, &view->lightDir, &D_002EC2C0, &D_002EC2C0);
         Vec4_Copy(&pkt->color, &view->color);
+#ifdef PORT
+        pkt->color.x *= sun, pkt->color.y *= sun, pkt->color.z *= sun;
+#endif
         Vec4_Copy(&pkt->k, &D_002C3440);
         Vu0Screen_StoreMtx(&pkt->screen);
         Vu0Clip_StoreMtx(&pkt->clip);
