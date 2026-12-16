@@ -676,7 +676,18 @@ void StgFx_DrawPost(void) {
     Fade_DrawSlot2();
     if (*gStgFx == 0) {
         GfxWater_Draw();
+#ifdef PORT
+        {   /* route B (16 Dec 2026): the PS2's distance blur smeared the native map's landmarks; a map of our own
+               renderer is sharp to the horizon, as in Blender (Port setting map_blur=1 brings it back) */
+            extern int PortNative_Active(void);
+            extern int Port_Setting(const char *name, int def);
+            if (PortNative_Active() == 0 || Port_Setting("map_blur", 0) != 0) {
+                StgBlur_DrawAll();
+            }
+        }
+#else
         StgBlur_DrawAll();
+#endif
         GfxLens_DrawFull();
         ScrWarp_Update();
     }
