@@ -424,6 +424,18 @@ void ChrCam_UpdateLockOnYaw(ChrCamChr *chr) {
     }
 }
 
+#ifdef PORT
+/* Explore mode: a special, ki blast or ultimate pressed while free turns the fighter (and the camera behind it) to
+   the opponent at once, so the move goes at them (17 Dec 2026, the user: with the lock-on off only punches came). */
+void BtlChar_ExploreFace(ChrCamChr *chr) {
+    f32 y = BtlOpp_GetYaw(chr);
+    if (y > -7.0f && y < 7.0f) {
+        BtlChar_GetPos(chr)->yaw = BtlUtil_WrapAngle(y);
+        chr->cam.yaw = BtlUtil_WrapAngle(y);
+    }
+}
+#endif
+
 /* No lock-on: the stick (flag 0xC9) or the fighter's facing (flag 0xCA) drives cam->yaw. */
 void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
     ChrCam *cam = &chr->cam;
@@ -440,13 +452,32 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
         if (BtlChar_ExploreOn(chr)) {
             extern void *BtlChar_GetPad(void *chr);
             f32 rx = ((Pad *)BtlChar_GetPad(chr))->right[0];
-            f32 turn = (f32)PortInput_MouseTurnTake() * 0.004f;
+            /* 17 Dec 2026, the user: the mouse turned the wrong way, and turning felt rough. Now as in GTA: mouse
+               right turns right; setting explore_invert_x / explore_invert_y flip it back; explore_sens (percent,
+               default 100) scales mouse and stick; the stick has a curve (fine aim near the middle, fast at the
+               edge) and the turn is smoothed over a few frames. */
+            extern int Port_Setting(const char *name, int def);
+            static f32 sTurnV;
+            f32 sens = (f32)Port_Setting("explore_sens", 100) * 0.01f;
+            f32 turn = -(f32)PortInput_MouseTurnTake() * 0.0035f * sens;
+            if (Port_Setting("explore_invert_x", 0)) {
+                turn = -turn;
+            }
             if (!(rx > -1.5f && rx < 1.5f)) { /* (not a number, or nonsense: no turn) */
                 rx = 0.0f;
             }
-            if (__builtin_fabsf(rx) > 0.2f) {
-                turn += rx * 0.05f;
+            if (__builtin_fabsf(rx) > 0.15f) {
+                f32 k = (__builtin_fabsf(rx) - 0.15f) / 0.85f;
+                turn -= (rx > 0.0f ? 1.0f : -1.0f) * k * k * 0.07f * sens;
             }
+            if (!(sens > 0.0f && sens < 10.0f)) {
+                sens = 1.0f;
+            }
+            sTurnV += (turn - sTurnV) * 0.55f;
+            if (!(sTurnV > -0.5f && sTurnV < 0.5f)) {
+                sTurnV = 0.0f;
+            }
+            turn = sTurnV;
             if (!(turn > -0.5f && turn < 0.5f)) {
                 turn = 0.0f;
             }
@@ -457,9 +488,12 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
             {   /* up / down: the mouse, or the right stick held up / down */
                 extern f32 gExploreTilt;
                 f32 ry = ((Pad *)BtlChar_GetPad(chr))->right[1];
-                f32 tilt = (f32)PortInput_MouseTiltTake() * 0.003f;
+                f32 tilt = (f32)PortInput_MouseTiltTake() * 0.0028f * sens;
                 if (ry > -1.5f && ry < 1.5f && __builtin_fabsf(ry) > 0.2f) {
-                    tilt += ry * 0.04f;
+                    tilt += ry * 0.04f * sens;
+                }
+                if (Port_Setting("explore_invert_y", 0)) {
+                    tilt = -tilt;
                 }
                 if (tilt > -0.5f && tilt < 0.5f) {
                     gExploreTilt += tilt;

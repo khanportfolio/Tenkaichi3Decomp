@@ -186,7 +186,16 @@ static void explore_tick(BtlFlagChr *chr) {
     held = ((Pad *)BtlChar_GetPad(chr))->held;
     if ((held & (PAD_SQUARE | PAD_TRIANGLE | PAD_CIRCLE | PAD_L1 | PAD_L2 | PAD_R2)) != 0 ||
         BtlOpp_GetDistance(chr) < 140.0f) {
+        extern void BtlChar_ExploreFace(void *chr);
+        if (sExploreFight[side] <= 0 && (held & (PAD_TRIANGLE | PAD_L2 | PAD_R2)) != 0) {
+            BtlChar_ExploreFace(chr);   /* (a special / ki blast from free roaming: face the opponent first) */
+        }
         sExploreFight[side] = 90;
+        if ((held & (PAD_TRIANGLE | PAD_L2 | PAD_R2)) != 0 && !BtlChar_TestFlag(chr, 0x93) && !BtlChar_TestFlag(chr, 0xB2)) {
+            /* the lock-on itself, at any distance, while a special is being put in (the game's own lock only comes
+               back in close range, so far away the special became a plain attack) */
+            BtlChar_SetHeldFlag(chr, 5);
+        }
     } else if (sExploreFight[side] > 0) {
         sExploreFight[side]--;
     }
