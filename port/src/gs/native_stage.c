@@ -211,19 +211,26 @@ static int open_map(int stage) {
     long at;
     FILE *fp;
 
-    if (unk == NULL || !env_on("BT3_NATIVE", 1)) {
-        if (stage >= 0 && env_on("BT3_NATIVE_LOG", 0)) {
-            fprintf(stderr, "bt3: native map: stage %d has no file of its own (a disc stage)\n", stage);
+    if (!env_on("BT3_NATIVE", 1)) {
+        return 0;
+    }
+    if (unk == NULL) {
+        /* a disc stage (17 Dec 2026): its native remake is stages/disc_<stage number>.map3d */
+        if (stage < 0) {
+            return 0;
         }
-        return 0;
+        extern const char *PortStages_Dir(void);
+        snprintf(path, sizeof(path), "%s/disc_%d.map3d", PortStages_Dir() != NULL ? PortStages_Dir() : "stages", stage);
+        fprintf(stderr, "bt3: native map: disc stage %d (looks for %s)\n", stage, path);
+    } else {
+        snprintf(path, sizeof(path), "%s", unk);
+        dot = strrchr(path, '.');
+        slash = strrchr(path, '/');
+        if (dot == NULL || (slash != NULL && dot < slash)) {
+            return 0;
+        }
+        snprintf(dot, sizeof(path) - (size_t)(dot - path), ".map3d");
     }
-    snprintf(path, sizeof(path), "%s", unk);
-    dot = strrchr(path, '.');
-    slash = strrchr(path, '/');
-    if (dot == NULL || (slash != NULL && dot < slash)) {
-        return 0;
-    }
-    snprintf(dot, sizeof(path) - (size_t)(dot - path), ".map3d");
     fp = fopen(path, "rb");
     if (fp == NULL) {
         if (env_on("BT3_NATIVE_LOG", 0)) {
