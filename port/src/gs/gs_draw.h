@@ -113,6 +113,7 @@ typedef struct GsDraw {
 typedef struct GsNatUni {
     float screen[16], misc[4], target[4], scale[4]; /* native.vert's uniform block */
     float light[24];                                /* native.frag's: sun direction, sun, sky, ground; bake; ground picture */
+    float cam[4];                                   /* the camera, metres of the map (shine and reflections) */
 } GsNatUni;
 typedef struct GsNatDraw { uint32_t uni, first, count, tex; } GsNatDraw;
 #define MAX_NAT_DRAWS 16384

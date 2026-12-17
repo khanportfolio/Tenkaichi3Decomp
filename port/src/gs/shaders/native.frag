@@ -15,6 +15,7 @@ layout(set = 2, binding = 0) uniform sampler2D tex;
 layout(set = 2, binding = 1) uniform sampler2D groundLight; // the ground light picture baked in Blender (top-down)
 layout(set = 2, binding = 2) uniform sampler2D surfLight;   // map version 3: every surface's own light, per pixel (vUv2)
 layout(set = 2, binding = 3) uniform sampler2D relief;      // the surface's normal map (Blender's Normal Map node), when bake.w >= 2
+layout(set = 2, binding = 4) uniform sampler2D skyPic;      // the sky dome's picture (equirect, as native_cook's sky_dome): reflections
 layout(set = 3, binding = 0) uniform F {
     vec4 sunDir;   // xyz: towards the sun (y DOWN as the game's: a sun above has y < 0); w: exposure
     vec4 sunCol;   // rgb, w: strength
@@ -23,7 +24,17 @@ layout(set = 3, binding = 0) uniform F {
     vec4 bake;     // x 1: the light is baked (shade = sqrt(light / y)); z 1: Blender's AgX colour curve; w: 1 own sky + 2 relief
     vec4 ground;   // the ground picture's rectangle: x0, z0 (metres), 1 / width, 1 / depth
 } f;
+layout(set = 3, binding = 1) uniform C {
+    vec4 cam;      // xyz: the camera, metres of the map (game axes, y down); w: this draw's shine class
+} c;               // (17 Dec 2026, live shine: 1 polished floor, 2 gold, 3 glass; 0 none)
 
+// the sky picture in a direction (game axes): native_cook's dome, u = atan2(by, -bx) / 2pi + 0.5, v 0 up .. 1 at -10 deg
+vec3 sky_dir(vec3 r) {
+    float bx = r.x, by = -r.z, bz = -r.y;
+    float e = asin(clamp(bz, -1.0, 1.0));
+    vec2 uv = vec2(atan(by, -bx) / 6.2831853 + 0.5, clamp((90.0 - degrees(e)) / 100.0, 0.002, 0.998));
+    return textureLod(skyPic, uv, 0.0).rgb;
+}
 // Blender's AgX view (the map's own colour look), a close fit (Benjamin Wrensch's polynomial of the AgX base curve)
 vec3 agx(vec3 c) {
     const mat3 inM = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
@@ -102,6 +113,29 @@ void main() {
         gl_FragDepth = zq > gl_FragCoord.z ? (zn - 1.0) / f.gndCol.w : zq;
     } else {
         gl_FragDepth = gl_FragCoord.z;
+    }
+    // Live shine (17 Dec 2026): gold, glass and polished floors reflect the sky and catch the sun as the camera moves.
+    // In the baked light's shadow (darker than open sun) the sun's glint goes; the sky's reflection stays.
+    int cls = int(c.cam.w + 0.5);
+    if (cls > 0 && !leaf && f.bake.x > 0.5) {
+        vec3 V = normalize(vPos - c.cam.xyz);
+        vec3 N = n;
+        vec3 R = reflect(V, N);
+        float ndv = clamp(dot(-V, N), 0.0, 1.0);
+        vec3 sd = normalize(f.sunDir.xyz);
+        float lit = clamp(dot(rgb, vec3(0.333)) * 1.6 - 0.35, 0.0, 1.0);   // (in the sun or not, from the baked picture)
+        vec3 sk = sky_dir(R);
+        float spec = pow(max(dot(R, sd), 0.0), cls == 1 ? 400.0 : cls == 2 ? 60.0 : 900.0) * lit;
+        if (cls == 2) {             // gold: a metal, its colour tints the reflection
+            vec3 g = pow(t.rgb, vec3(2.2));
+            rgb = rgb * 0.55 + sk * (g * 1.6 + 0.08) * 0.75 + spec * vec3(1.0, 0.85, 0.55) * 1.4;
+        } else if (cls == 3) {      // glass: mostly the sky at a glancing view (Fresnel), a sharp sun glint
+            float fr = 0.12 + 0.88 * pow(1.0 - ndv, 5.0);
+            rgb = mix(rgb, sk, clamp(0.35 + fr, 0.0, 0.9)) + spec * 2.0;
+        } else {                    // polished marble: a faint sky at a glancing view and a soft glint
+            float fr = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
+            rgb = mix(rgb, sk, fr * 0.45) + spec * 0.35;
+        }
     }
     outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
     outAux = vec4(128.0 / 255.0, 0.0, 0.0, 1.0); // the alpha byte an opaque stage pixel has (0x80)

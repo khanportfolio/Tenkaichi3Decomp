@@ -282,6 +282,10 @@ static int open_map(int stage) {
         return 0;
     }
     at += (long)sizeof(NatDrawRec) * sDrawN;
+    sJob.sky = -1; /* the sky dome (the draw thousands of metres round): its picture is what shiny surfaces reflect */
+    for (i = 0; i < sDrawN; i++) {
+        if (sDraws[i].r >= 3000.0f && sDraws[i].tex < (uint32_t)sJob.ntex) { sJob.sky = (int)sDraws[i].tex; }
+    }
     for (i = 0; i < sJob.ntex; i++) {
         uint32_t t[5];
         if (fread(t, 4, 5, fp) != 5) {
@@ -447,7 +451,7 @@ void PortNative_Draw(int id, const float *screen) {
             }
             sRanges[n * 3] = sDraws[i].first;
             sRanges[n * 3 + 1] = sDraws[i].count;
-            sRanges[n * 3 + 2] = (sDraws[i].tex & 0xFFFFu) | ((sDraws[i].flags >> 8) & 0xFFFFu) << 16; /* (+ relief picture + 1) */
+            sRanges[n * 3 + 2] = (sDraws[i].tex & 0x0FFFu) | ((sDraws[i].flags >> 24) & 15u) << 12 | ((sDraws[i].flags >> 8) & 0xFFFFu) << 16; /* (+ shine class 1 polished 2 gold 3 glass, + relief picture + 1) */
             n++;
         }
         Gs_RegWrite(0, 0x0C); /* (PRIM for the draw state: triangles, no GS texture; the map has its own) */

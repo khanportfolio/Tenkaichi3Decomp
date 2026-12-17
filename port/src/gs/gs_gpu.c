@@ -597,7 +597,7 @@ static void nat_init(void) {
     int aniso = Port_Setting("aniso", 16);
 
     sNatVs = shader(SHADER_CODE(kNativeVert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
+    sNatFs = shader(SHADER_CODE(kNativeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 2);
     if (sNatVs == NULL || sNatFs == NULL) {
         fprintf(stderr, "bt3: native map: shaders: %s\n", SDL_GetError());
         return;
@@ -1604,7 +1604,7 @@ static void vk_frame_end(void) {
     int cur = -1, best = -1, bound = -1, i;
     bool acquired;
     uint64_t sEndT[5];
-    int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, pipe, split; /* what the pass has set (the replay loop) */
+    int lastPipe = -1, lastUni = -1, lastCls = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, pipe, split; /* what the pass has set (the replay loop) */
     SDL_GPUTexture *lastTex = NULL;
     struct { int32_t mode[4]; float misc[4]; float rect[4]; float orig[4]; float extra[4]; } lastFu;
     int lastScissor[4];
@@ -2277,7 +2277,7 @@ static void vk_frame_end(void) {
         }
         if (d->nat) { /* route B: a draw of the native map, from its buffers on the card */
             const GsNatDraw *nd = &gsNat[d->nat - 1];
-            uint32_t ti = nd->tex & 0xFFFFu, ni = nd->tex >> 16; /* (the picture; its relief picture + 1, 0 none) */
+            uint32_t ti = nd->tex & 0x0FFFu, ni = nd->tex >> 16, cls = (nd->tex >> 12) & 15u; /* (the picture; its relief picture + 1, 0 none; shine class) */
             if (sNatState == 2 && ti < sNatTexN && sNatTex[ti] != NULL && nd->count > 0) {
                 if (lastPipe != -2) {
                     SDL_GPUBufferBinding ib;
@@ -2303,9 +2303,17 @@ static void vk_frame_end(void) {
                     SDL_PushGPUFragmentUniformData(cmd, 0, nu->light, 96);
                     lastUni = -1000 - (int)nd->uni;
                     haveFu = 0;
+                    lastCls = -1;
+                }
+                if (lastCls != (int)cls) { /* the camera (metres) and this draw's shine class, for native.frag's reflections */
+                    const GsNatUni *nu = &gsNatUni[nd->uni];
+                    float cu[4];
+                    cu[0] = nu->cam[0], cu[1] = nu->cam[1], cu[2] = nu->cam[2], cu[3] = (float)cls;
+                    SDL_PushGPUFragmentUniformData(cmd, 1, cu, 16);
+                    lastCls = (int)cls;
                 }
                 if (sNatTex[ti] != lastTex || lastSampler != -2) {
-                    SDL_GPUTextureSamplerBinding two[4];
+                    SDL_GPUTextureSamplerBinding two[5];
                     two[0].texture = sNatTex[ti];
                     two[0].sampler = sNatSampler;
                     two[1].texture = sNatJob.lm >= 0 && (uint32_t)sNatJob.lm < sNatTexN && sNatTex[sNatJob.lm] != NULL ? sNatTex[sNatJob.lm] : sNatTex[ti];
@@ -2314,7 +2322,9 @@ static void vk_frame_end(void) {
                     two[2].sampler = sNatSampler;
                     two[3].texture = ni > 0 && ni - 1 < sNatTexN && sNatTex[ni - 1] != NULL ? sNatTex[ni - 1] : two[0].texture;
                     two[3].sampler = sNatSampler; /* (read only when the map says it has relief pictures: bake.w) */
-                    SDL_BindGPUFragmentSamplers(pass, 0, two, 4);
+                    two[4].texture = sNatJob.sky >= 0 && (uint32_t)sNatJob.sky < sNatTexN && sNatTex[sNatJob.sky] != NULL ? sNatTex[sNatJob.sky] : two[1].texture;
+                    two[4].sampler = sNatSampler; /* (the sky dome's picture: what gold, glass and polished floors reflect) */
+                    SDL_BindGPUFragmentSamplers(pass, 0, two, 5);
                     lastTex = sNatTex[ti];
                     lastSampler = -2;
                 }

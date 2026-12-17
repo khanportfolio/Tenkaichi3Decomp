@@ -2793,6 +2793,27 @@ int GsGpu_DrawNat(int ctx, const float *screen, float scale, const float *light,
     u->target[1] = (float)gsTgW * 0.5f, u->target[2] = (float)gsTgH * 0.5f;
     u->scale[0] = scale;
     memcpy(u->light, light, 96);
+    {   /* the camera: the point the screen matrix sends to x = y = w = 0 (rows 0, 1, 3; column-major as the shader) */
+        const float *m = screen;
+        double a[3][4];
+        int r, rows[3] = {0, 1, 3};
+        for (r = 0; r < 3; r++) {
+            a[r][0] = m[0 * 4 + rows[r]], a[r][1] = m[1 * 4 + rows[r]], a[r][2] = m[2 * 4 + rows[r]], a[r][3] = -m[3 * 4 + rows[r]];
+        }
+        {
+            double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                         a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+            if (det > 1e-12 || det < -1e-12) {
+                double x = (a[0][3] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][3] * a[2][2] - a[1][2] * a[2][3]) +
+                            a[0][2] * (a[1][3] * a[2][1] - a[1][1] * a[2][3])) / det;
+                double y = (a[0][0] * (a[1][3] * a[2][2] - a[1][2] * a[2][3]) - a[0][3] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                            a[0][2] * (a[1][0] * a[2][3] - a[1][3] * a[2][0])) / det;
+                double z = (a[0][0] * (a[1][1] * a[2][3] - a[1][3] * a[2][1]) - a[0][1] * (a[1][0] * a[2][3] - a[1][3] * a[2][0]) +
+                            a[0][3] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])) / det;
+                u->cam[0] = (float)(x / scale), u->cam[1] = (float)(y / scale), u->cam[2] = (float)(z / scale);
+            }
+        }
+    }
     u->light[15] = u->misc[2] > 0.0f ? u->misc[2] : 0.0f; /* (gndCol.w: the depth steps of gs.frag's whole-number rule) */
     d.vu = 0;
     d.first = gsVertCount;
