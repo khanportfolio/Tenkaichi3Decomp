@@ -459,7 +459,7 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
             extern int Port_Setting(const char *name, int def);
             static f32 sTurnV;
             f32 sens = (f32)Port_Setting("explore_sens", 100) * 0.01f;
-            f32 turn = -(f32)PortInput_MouseTurnTake() * 0.0035f * sens;
+            f32 turn = (f32)PortInput_MouseTurnTake() * 0.0035f * sens;   /* (17 Dec: chars46a's flip was the wrong way: back) */
             if (Port_Setting("explore_invert_x", 0)) {
                 turn = -turn;
             }
@@ -468,7 +468,7 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
             }
             if (__builtin_fabsf(rx) > 0.15f) {
                 f32 k = (__builtin_fabsf(rx) - 0.15f) / 0.85f;
-                turn -= (rx > 0.0f ? 1.0f : -1.0f) * k * k * 0.07f * sens;
+                turn += (rx > 0.0f ? 1.0f : -1.0f) * k * k * 0.07f * sens;
             }
             if (!(sens > 0.0f && sens < 10.0f)) {
                 sens = 1.0f;
@@ -488,9 +488,9 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
             {   /* up / down: the mouse, or the right stick held up / down */
                 extern f32 gExploreTilt;
                 f32 ry = ((Pad *)BtlChar_GetPad(chr))->right[1];
-                f32 tilt = (f32)PortInput_MouseTiltTake() * 0.0028f * sens;
+                f32 tilt = (f32)PortInput_MouseTiltTake() * 0.0018f * sens;
                 if (ry > -1.5f && ry < 1.5f && __builtin_fabsf(ry) > 0.2f) {
-                    tilt += ry * 0.04f * sens;
+                    tilt += ry * 0.025f * sens;
                 }
                 if (Port_Setting("explore_invert_y", 0)) {
                     tilt = -tilt;
@@ -498,7 +498,8 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
                 if (tilt > -0.5f && tilt < 0.5f) {
                     gExploreTilt += tilt;
                 }
-                gExploreTilt = gExploreTilt < -0.45f ? -0.45f : gExploreTilt > 1.1f ? 1.1f : gExploreTilt;
+                /* as in GTA / most third-person games: a little above the shoulder up, about 35 degrees looking down */
+                gExploreTilt = gExploreTilt < -0.25f ? -0.25f : gExploreTilt > 0.6f ? 0.6f : gExploreTilt;
             }
             PortInput_ExploreMark();
             return;
