@@ -488,7 +488,7 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
             {   /* up / down: the mouse, or the right stick held up / down */
                 extern f32 gExploreTilt;
                 f32 ry = ((Pad *)BtlChar_GetPad(chr))->right[1];
-                f32 tilt = (f32)PortInput_MouseTiltTake() * 0.0018f * sens;
+                f32 tilt = -(f32)PortInput_MouseTiltTake() * 0.0015f * sens;   /* (17 Dec: the user wants up/down the other way) */
                 if (ry > -1.5f && ry < 1.5f && __builtin_fabsf(ry) > 0.2f) {
                     tilt += ry * 0.025f * sens;
                 }
@@ -499,7 +499,7 @@ void ChrCam_UpdateFreeYaw(ChrCamChr *chr) {
                     gExploreTilt += tilt;
                 }
                 /* as in GTA / most third-person games: a little above the shoulder up, about 35 degrees looking down */
-                gExploreTilt = gExploreTilt < -0.25f ? -0.25f : gExploreTilt > 0.6f ? 0.6f : gExploreTilt;
+                gExploreTilt = gExploreTilt < -0.08f ? -0.08f : gExploreTilt > 0.32f ? 0.32f : gExploreTilt;   /* (tighter: never just ground or sky) */
             }
             PortInput_ExploreMark();
             return;
